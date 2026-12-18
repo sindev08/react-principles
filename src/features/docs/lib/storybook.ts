@@ -11,6 +11,7 @@ const STORYBOOK_TITLE_SEGMENT_BY_COMPONENT: Record<string, string> = {
   "inline-edit": "inlineedit",
   "kanban-board": "kanbanboard",
   "radio-group": "radiogroup",
+  "search-dialog": "searchdialog",
   "time-picker": "timepicker",
   "video-player": "videoplayer",
   "viewport-guide": "viewportguide",

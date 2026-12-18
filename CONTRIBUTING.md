@@ -75,14 +75,14 @@ refactor(configurator): extract preset encoding to separate utility
 ## Review Process
 
 - All PRs require 1 approval from a maintainer
-- CI must pass (lint + type-check + build)
+- CI must pass (`lint`, `typecheck`, `check:docs`, `test`, `build`)
 - Recipe PRs are reviewed for completeness and accuracy
 
 ---
 
 ## Docs Page Standard
 
-Every UI component docs page lives at `src/app/docs/{component}/page.tsx`.
+Every UI component docs page lives at `src/app/components/{component}/page.tsx`.
 All pages must follow the same shell structure, with conditional sections based on what the component actually supports.
 
 ### Required Shell (every component)
@@ -143,7 +143,7 @@ Add tags below the header description. Include only what applies:
 
 ### Theme Preview
 
-Show all variants side by side in forced light and dark panels — independent of the current app theme. Reference: `src/app/docs/badge/page.tsx` (`ThemedBadgeGrid`).
+Show all variants side by side in forced light and dark panels — independent of the current app theme. Reference: `src/app/components/badge/page.tsx` (`ThemedBadgeGrid`).
 
 Only include this section if the component has meaningful visual differences across variants or themes.
 
@@ -167,21 +167,22 @@ Cover all public props. For compound components (e.g. `Toast.Title`, `Toast.Foot
 
 Use these pages as the canonical reference when building or upgrading a docs page:
 
-- **Badge** — `src/app/docs/badge/page.tsx` — full structure with Theme Preview, size + variant selector, Props table
-- **Button** — `src/app/docs/button/page.tsx` — full structure with variant + size selectors
-- **Alert** — `src/app/docs/alert/page.tsx` — static multi-variant demo (no selector needed)
+- **Badge** — `src/app/components/badge/page.tsx` — full structure with Theme Preview, size + variant selector, Props table
+- **Button** — `src/app/components/button/page.tsx` — full structure with variant + size selectors
+- **Alert** — `src/app/components/alert/page.tsx` — static multi-variant demo (no selector needed)
 
 ---
 
 ## Code Conventions
 
-Follow all rules in `CLAUDE.md`. Key points:
+Follow all rules in `AGENTS.md` (symlinked as `CLAUDE.md`). Key points:
 
 - Use `cn()` for all dynamic class merging — no template literals for Tailwind
 - Use `@/` path alias — no relative imports across feature boundaries
 - No `any` types, no `!` non-null assertions
 - `"use client"` goes on the component/store file, not on barrel files
 - Do not install new dependencies without navigator approval
+- Run `pnpm check` (`lint`, `typecheck`, `test`, `check:docs`) before opening a PR so docs stay synced with code
 
 ## What Gets Rejected
 

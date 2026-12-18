@@ -19,7 +19,7 @@ Business logic scoped to a single feature: components, local UI hooks, raw API c
 [feature-name]/
 ├── components/    # UI components used only within this feature
 ├── hooks/         # Pure UI logic — no API calls
-├── services/      # Raw API call functions (axios/fetch) for this feature
+├── services/      # Raw fetch API call functions for this feature
 ├── types/         # TypeScript interfaces and types
 └── index.ts       # Public exports
 ```

@@ -39,12 +39,13 @@ Follow the same Conventional Commits format as commit messages:
 
 ## Workflow
 
-1. Check for uncommitted changes — if any exist, stop and ask user to commit first
-2. Check if branch is already pushed — if not, push with `git push -u origin <branch>`
-3. Analyze all commits on this branch vs the target base branch
-4. Draft the PR title and body based on the changes
-5. Create the PR using `gh pr create --base <target>`
-6. Return the PR URL
+1. Run `pnpm check` (`lint`, `typecheck`, `test`, `check:docs`) and confirm any touched READMEs/docs match the code diff
+2. Check for uncommitted changes — if any exist, stop and ask user to commit first
+3. Check if branch is already pushed — if not, push with `git push -u origin <branch>`
+4. Analyze all commits on this branch vs the target base branch
+5. Draft the PR title and body based on the changes
+6. Create the PR using `gh pr create --base <target>`
+7. Return the PR URL
 
 ## Rules
 
