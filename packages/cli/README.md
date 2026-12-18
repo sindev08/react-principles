@@ -4,7 +4,7 @@ A CLI to add react-principles UI components to your project — copy-paste based
 
 ## Requirements
 
-- Node.js 18+
+- Node.js 26+
 - React 19+
 - react-dom 19+
 - TypeScript 5+
