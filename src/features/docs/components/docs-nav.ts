@@ -73,6 +73,7 @@ export const DOCS_NAV: NavGroup[] = [
       { label: "Radio Group", href: "/components/radio-group" },
       { label: "Resizable", href: "/components/resizable" },
       { label: "ScrollArea", href: "/components/scroll-area" },
+      { label: "Search Dialog", href: "/components/search-dialog" },
       { label: "Select", href: "/components/select" },
       { label: "Separator", href: "/components/separator" },
       { label: "Sheet", href: "/components/sheet" },

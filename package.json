@@ -27,7 +27,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "check:docs": "node scripts/check-docs-drift.mjs",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:docs",
     "prepare": "husky"
   },
   "devDependencies": {

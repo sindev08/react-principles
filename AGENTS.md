@@ -130,9 +130,9 @@ packages/
 - **Optional chaining enforced:** `@typescript-eslint/prefer-optional-chain` is `error`.
 
 ## Build & Environment
-- **Scripts:** `pnpm dev` (port 3001), `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`
+- **Scripts:** `pnpm dev` (port 3001), `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm check:docs`, `pnpm check`
 - **CLI build:** `pnpm build:cli` or `pnpm --filter react-principles build` (runs `sync-registry.mjs` prebuild)
-- **CI pipeline (GitHub Actions):** checkout → pnpm install --frozen-lockfile → lint → typecheck → test → build
+- **CI pipeline (GitHub Actions):** checkout → pnpm install --frozen-lockfile → lint → typecheck → check:docs → test → build
 - **CI triggers:** PRs to `main` and `development` branches
 - **Environment variables:** `NEXT_PUBLIC_SITE_URL` (defaults to localhost:3000)
 - **Gotcha:** Root `package.json` has all deps as `devDependencies` (not `dependencies`). This is intentional — the site is not a library. The CLI package has its own separate deps.
@@ -141,6 +141,18 @@ packages/
 ## Known Tech Debt
 - No TODO/FIXME comments found in codebase.
 - All root dependencies are `devDependencies` including runtime ones (react, next, zustand, etc.). Works for deployment but may confuse contributors.
+
+## Doc Sync Policy (Mandatory Post-Verify Gate)
+
+After running `pnpm lint`, `pnpm typecheck`, and `pnpm test`, agents **MUST run `pnpm check:docs`** and review `git diff --name-only` against this mapping before finishing or opening a PR:
+
+| Code / Config Changed | Docs & Artifacts to Verify / Sync |
+|---|---|
+| `src/ui/*.tsx` or `src/lib/ui-registry.json` | Run `node scripts/sync-registry.mjs`; check `src/app/components/<slug>/page.tsx`, `src/features/docs/components/docs-nav.ts`, `src/features/docs/lib/storybook.ts`, `src/ui/README.md`, `README.md` |
+| `packages/cli/*` | Check `packages/cli/README.md`, `docs/publishing-package.md`, `packages/cli/package.json` (`engines`) |
+| `.github/workflows/*`, `package.json`, `.nvmrc` | Check `AGENTS.md`, `README.md`, `docs/publishing-package.md`, `src/app/components/installation/page.tsx` |
+| `src/app/**` routes or `src/lib/api-client.ts` | Check `README.md` (routes), `src/app/README.md`, `src/lib/README.md` |
+| `AGENTS.md` | Keep `CLAUDE.md` as symlink `CLAUDE.md -> AGENTS.md` (never duplicate) |
 
 ## Docs Page Standard
 

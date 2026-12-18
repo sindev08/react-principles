@@ -6,7 +6,7 @@ Direction for evolving the UI Kit, grounded in what frontend developers need in 
 
 ## Where the kit stands
 
-The kit already ships **59 components** — effectively shadcn/ui parity on primitives (button, dialog, popover, combobox, data-table, command, etc.). **More low-level primitives are not the gap.**
+The kit now ships **71 UI components** (75 registry entries including utilities) — full shadcn/ui primitive parity plus adaptive mobile overlays, studio media primitives (`video-player`, `filmstrip`, `timeline`, `viewport-guide`), and productivity blocks (`kanban-board`, `event-calendar`, `code-block`, `stepper`, `dropzone`, `inline-edit`, `lightbox`). **More low-level primitives are not the gap.**
 
 What 2025/2026 demands is a **higher-order layer** the kit does not have yet:
 
@@ -32,7 +32,7 @@ Follow the conventions of Vercel AI Elements / assistant-ui / prompt-kit, but as
 |---|---|
 | `prompt-input` | Textarea + attachments + submit (`useFormStatus`-aware) |
 | `message` / `conversation` | User/assistant bubbles + auto-scroll during streaming |
-| `markdown` + `code-block` | Safe markdown render + syntax highlight (reuses the existing `CopyButton`) |
+| `markdown` + `code-block` | Safe markdown render (`markdown` pending) + syntax highlight (`code-block` shipped in v1.2.0) |
 | `reasoning` | Collapsible "thinking" panel |
 | `tool-call` | Tool/agent invocation display |
 | `response-actions` | Copy / regenerate / feedback |
@@ -48,7 +48,7 @@ Follow the conventions of Vercel AI Elements / assistant-ui / prompt-kit, but as
 | `sidebar` | Collapsible app sidebar (rail, groups, mobile) — now the dashboard standard |
 | `theme-toggle` | Dark-mode switcher — surprisingly missing |
 | `empty-state` | Promote from `shared/components` into the kit |
-| `stepper` | Wizard/onboarding — ties into the Configurator |
+| `stepper` | Wizard/onboarding (`stepper` shipped in v1.2.0 with `status` + `meta` badges) |
 | `sonner`-style toast | Modern toast (if the current `toast` isn't already) |
 | `data-table` blocks | Faceted filters, column visibility, selection toolbar |
 
@@ -58,7 +58,7 @@ Follow the conventions of Vercel AI Elements / assistant-ui / prompt-kit, but as
 |---|---|
 | `form` | RHF + Zod abstraction over `field` / `label` — ties into the Form Validation cookbook recipe |
 | `submit-button` | Native pending state via `useFormStatus` (React 19) |
-| `file-upload` / `dropzone` | Common need, not covered |
+| `file-upload` / `dropzone` | Common need (`dropzone` shipped in v1.2.0) |
 | `tags-input` / `multi-select` | Multi-combobox — frequently requested |
 | `number-input`, `rating`, `color-picker` | Fillers |
 
@@ -68,7 +68,7 @@ Follow the conventions of Vercel AI Elements / assistant-ui / prompt-kit, but as
 
 - **React 19**: adopt `use()`, Actions, `useOptimistic`, `useFormStatus`, and **ref-as-prop** (drop `forwardRef`).
 - **Tailwind v4 tokens**: ensure consistent `@theme` design tokens + container queries.
-- **A11y WCAG 2.2**: audit target size & focus-visible across all 59 components.
+- **A11y WCAG 2.2**: audit target size & focus-visible across all registered components.
 - **Virtualization**: for `data-table` / long lists (data-density trend).
 
 ---
