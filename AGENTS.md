@@ -148,8 +148,8 @@ After running `pnpm lint`, `pnpm typecheck`, and `pnpm test`, agents **MUST run 
 
 | Code / Config Changed | Docs & Artifacts to Verify / Sync |
 |---|---|
-| `src/ui/*.tsx` or `src/lib/ui-registry.json` | Run `node scripts/sync-registry.mjs`; check `src/app/components/<slug>/page.tsx`, `src/features/docs/components/docs-nav.ts`, `src/features/docs/lib/storybook.ts`, `src/ui/README.md`, `README.md` |
-| `packages/cli/*` | Check `packages/cli/README.md`, `docs/publishing-package.md`, `packages/cli/package.json` (`engines`) |
+| `src/ui/*.tsx` or `src/lib/ui-registry.json` | Run `node scripts/sync-registry.mjs` (auto-updates `packages/cli/README.md`); check `src/app/components/<slug>/page.tsx`, `src/features/docs/components/docs-nav.ts`, `src/features/docs/lib/storybook.ts`, `src/ui/README.md`, `README.md` |
+| `packages/cli/*` | Check `packages/cli/README.md` (flags & auto-synced component list), `docs/publishing-package.md`, `packages/cli/package.json` (`engines`) |
 | `.github/workflows/*`, `package.json`, `.nvmrc` | Check `AGENTS.md`, `README.md`, `docs/publishing-package.md`, `src/app/components/installation/page.tsx` |
 | `src/app/**` routes or `src/lib/api-client.ts` | Check `README.md` (routes), `src/app/README.md`, `src/lib/README.md` |
 | `AGENTS.md` | Keep `CLAUDE.md` as symlink `CLAUDE.md -> AGENTS.md` (never duplicate) |
