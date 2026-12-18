@@ -38,6 +38,8 @@ npx react-principles init --template next
 | Flag | Description |
 |------|-------------|
 | `-t, --template <framework>` | Skip prompt and set framework directly: `next` \| `vite` \| `remix` \| `other` |
+| `--ai` | Set up AI onboarding (`AGENTS.md` + `.mcp.json` + skills prompt) without prompting |
+| `--skip-ai` | Skip AI onboarding |
 
 **What it does**
 
@@ -99,6 +101,7 @@ npx react-principles create my-app --preset <encoded> --dry-run
 |------|-------------|
 | `--preset <encoded>` | Encoded preset string from `reactprinciples.dev/create`. Falls back to default (Arc style, Next.js) if omitted. |
 | `--dry-run` | Print the dependency list and project summary without writing any files. |
+| `--skip-ai` | Skip AI onboarding (`AGENTS.md` + `.mcp.json`). |
 
 **What it does**
 
@@ -223,25 +226,28 @@ Available components:
 
 Run `npx react-principles list` to see all components with descriptions.
 
+<!-- COMPONENTS:START -->
 ### Utilities
 
 Installed automatically as dependencies of any component, or added directly.
 
 | Name | Output | Description |
 |------|--------|-------------|
-| `utils` | `lib/utils.ts` | `cn()` utility for merging Tailwind classes |
 | `use-animated-mount` | `hooks/use-animated-mount.ts` | Hook for managing animated mount/unmount timing |
+| `utils` | `lib/utils.ts` | cn() utility for merging Tailwind classes |
 
-### Components
+### Components (71)
 
 | Name | Output | Extra deps |
 |------|--------|------------|
 | `accordion` | `Accordion.tsx` | — |
+| `adaptive-popover` | `AdaptivePopover.tsx` | `use-animated-mount`, `bottom-sheet` |
 | `alert` | `Alert.tsx` | — |
 | `alert-dialog` | `AlertDialog.tsx` | `use-animated-mount` |
 | `aspect-ratio` | `AspectRatio.tsx` | — |
 | `avatar` | `Avatar.tsx` | — |
 | `badge` | `Badge.tsx` | — |
+| `bottom-sheet` | `BottomSheet.tsx` | `use-animated-mount` |
 | `breadcrumb` | `Breadcrumb.tsx` | — |
 | `button` | `Button.tsx` | — |
 | `button-group` | `ButtonGroup.tsx` | — |
@@ -250,26 +256,34 @@ Installed automatically as dependencies of any component, or added directly.
 | `carousel` | `Carousel.tsx` | — |
 | `chart` | `Chart.tsx` | `recharts` |
 | `checkbox` | `Checkbox.tsx` | — |
+| `code-block` | `CodeBlock.tsx` | — |
 | `collapsible` | `Collapsible.tsx` | — |
-| `combobox` | `Combobox.tsx` | — |
+| `combobox` | `Combobox.tsx` | `bottom-sheet` |
 | `command` | `Command.tsx` | — |
 | `context-menu` | `ContextMenu.tsx` | — |
-| `data-table` | `DataTable.tsx` | `@tanstack/react-table` |
-| `date-picker` | `DatePicker.tsx` | — |
+| `data-table` | `DataTable.tsx` | `table`, `button`, `skeleton`, `@tanstack/react-table` |
+| `date-picker` | `DatePicker.tsx` | `calendar`, `adaptive-popover` |
 | `dialog` | `Dialog.tsx` | `use-animated-mount` |
 | `drawer` | `Drawer.tsx` | `use-animated-mount` |
 | `dropdown-menu` | `DropdownMenu.tsx` | — |
-| `field` | `Field.tsx` | — |
+| `dropzone` | `Dropzone.tsx` | — |
+| `event-calendar` | `EventCalendar.tsx` | — |
+| `field` | `Field.tsx` | `label` |
+| `filmstrip` | `Filmstrip.tsx` | — |
 | `hover-card` | `HoverCard.tsx` | — |
+| `inline-edit` | `InlineEdit.tsx` | — |
 | `input` | `Input.tsx` | — |
 | `input-group` | `InputGroup.tsx` | — |
 | `input-otp` | `InputOTP.tsx` | — |
 | `item` | `Item.tsx` | — |
+| `kanban-board` | `KanbanBoard.tsx` | — |
 | `kbd` | `Kbd.tsx` | — |
+| `label` | `Label.tsx` | — |
+| `lightbox` | `Lightbox.tsx` | `use-animated-mount` |
 | `menubar` | `Menubar.tsx` | — |
 | `native-select` | `NativeSelect.tsx` | — |
 | `navigation-menu` | `NavigationMenu.tsx` | — |
-| `page-progress` | `PageProgress.tsx` | `use-animated-mount` |
+| `page-progress` | `PageProgress.tsx` | — |
 | `pagination` | `Pagination.tsx` | — |
 | `popover` | `Popover.tsx` | — |
 | `progress` | `Progress.tsx` | — |
@@ -277,21 +291,27 @@ Installed automatically as dependencies of any component, or added directly.
 | `resizable` | `Resizable.tsx` | — |
 | `scroll-area` | `ScrollArea.tsx` | — |
 | `search-dialog` | `SearchDialog.tsx` | `use-animated-mount` |
-| `select` | `Select.tsx` | — |
+| `select` | `Select.tsx` | `adaptive-popover` |
 | `separator` | `Separator.tsx` | — |
 | `sheet` | `Sheet.tsx` | `use-animated-mount` |
 | `skeleton` | `Skeleton.tsx` | — |
 | `slider` | `Slider.tsx` | — |
 | `spinner` | `Spinner.tsx` | — |
+| `stepper` | `Stepper.tsx` | — |
 | `switch` | `Switch.tsx` | — |
 | `table` | `Table.tsx` | — |
 | `tabs` | `Tabs.tsx` | — |
 | `textarea` | `Textarea.tsx` | — |
+| `time-picker` | `TimePicker.tsx` | `adaptive-popover` |
+| `timeline` | `Timeline.tsx` | — |
 | `toast` | `Toast.tsx` | `use-animated-mount` |
 | `toggle` | `Toggle.tsx` | — |
-| `toggle-group` | `ToggleGroup.tsx` | — |
+| `toggle-group` | `ToggleGroup.tsx` | `toggle` |
 | `tooltip` | `Tooltip.tsx` | — |
 | `typography` | `Typography.tsx` | — |
+| `video-player` | `VideoPlayer.tsx` | — |
+| `viewport-guide` | `ViewportGuide.tsx` | — |
+<!-- COMPONENTS:END -->
 
 > **Note:** All components depend on `utils` (`cn()` utility). It is always installed automatically.
 

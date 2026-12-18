@@ -10,6 +10,7 @@
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { README_END, README_START, formatCliComponentsMarkdown } from "./sync-registry.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -269,9 +270,36 @@ function checkOperationalDocsAndRetiredTerms() {
   }
 }
 
+function checkCliReadmeParity() {
+  const cliReadme = read("packages/cli/README.md");
+  const startIdx = cliReadme.indexOf(README_START);
+  const endIdx = cliReadme.indexOf(README_END);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    fail("cli-readme", "packages/cli/README.md is missing <!-- COMPONENTS:START --> ... <!-- COMPONENTS:END --> markers.");
+    return;
+  }
+
+  const registry = JSON.parse(read("src/lib/ui-registry.json"));
+  const expectedSection = formatCliComponentsMarkdown(registry);
+  const actualSection = cliReadme.slice(startIdx, endIdx + README_END.length);
+  if (actualSection !== expectedSection) {
+    fail("cli-readme", "packages/cli/README.md component catalog is out of sync with src/lib/ui-registry.json (run node scripts/sync-registry.mjs).");
+  }
+
+  const cliIndex = read("packages/cli/src/index.ts");
+  for (const match of cliIndex.matchAll(/\.option\("([^"]+)"/g)) {
+    const rawFlag = match[1] ?? "";
+    const longFlag = rawFlag.match(/--[a-z0-9-]+/i)?.[0];
+    if (longFlag && !cliReadme.includes(longFlag)) {
+      fail("cli-readme", `packages/cli/README.md is missing CLI flag "${longFlag}" defined in packages/cli/src/index.ts.`);
+    }
+  }
+}
+
 checkAgentSourceOfTruth();
 checkNodeRuntimeParity();
 checkUiRegistryAndDocsParity();
+checkCliReadmeParity();
 checkScriptsInDocs();
 checkOperationalDocsAndRetiredTerms();
 
