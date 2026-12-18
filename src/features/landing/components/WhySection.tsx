@@ -1,4 +1,7 @@
 import { FeatureCard } from "@/features/cookbook/components/FeatureCard";
+import { REGISTRY } from "@/lib/ui-registry";
+
+const COMPONENT_COUNT = REGISTRY.filter((e) => e.target === "components").length;
 
 const FEATURES = [
   {
@@ -22,7 +25,7 @@ const FEATURES = [
     ),
     title: "UI Components",
     description:
-      "35 accessible, zero-dependency components built with pure Tailwind CSS.",
+      `${COMPONENT_COUNT} accessible, zero-dependency components built with pure Tailwind CSS.`,
   },
   {
     icon: (

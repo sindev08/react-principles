@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import { Button } from "@/ui/Button";
+import { REGISTRY } from "@/lib/ui-registry";
 import { cn } from "@/shared/utils/cn";
 
+const COMPONENT_COUNT = REGISTRY.filter((e) => e.target === "components").length;
 const STYLE_PRESETS = ["Arc", "Edge", "Soleil"] as const;
 const FRAMEWORKS = ["Next.js", "Vite"] as const;
 
@@ -27,7 +29,7 @@ const STACK_OPTIONS = [
 const FEATURES = [
   { icon: "palette", label: "3 style presets — Arc, Edge, Soleil" },
   { icon: "devices", label: "Next.js or Vite — pick your framework" },
-  { icon: "widgets", label: "45+ UI components to mix and match" },
+  { icon: "widgets", label: `${COMPONENT_COUNT} UI components to mix and match` },
   { icon: "terminal", label: "Export as CLI preset or copy-paste" },
 ];
 
