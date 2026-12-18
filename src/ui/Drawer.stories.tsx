@@ -64,3 +64,31 @@ export const LeftSide: Story = {
     </StatefulWrapper>
   ),
 };
+
+export const CloseDisabled: Story = {
+  render: () => (
+    <StatefulWrapper initial>
+      {(open, setOpen) => (
+        <StorySurface>
+          <Button onClick={() => setOpen(true)}>Open locked drawer</Button>
+          <Drawer open={open} onClose={() => setOpen(false)} closeDisabled>
+            <Drawer.Header>
+              <Drawer.Title>Saving configuration...</Drawer.Title>
+              <Drawer.Description>
+                Dismissing via Escape, backdrop click, or the close button is blocked until completed.
+              </Drawer.Description>
+            </Drawer.Header>
+            <Drawer.Content>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Click the primary action below to finish and close the drawer.
+              </p>
+            </Drawer.Content>
+            <Drawer.Footer>
+              <Button onClick={() => setOpen(false)}>Finish</Button>
+            </Drawer.Footer>
+          </Drawer>
+        </StorySurface>
+      )}
+    </StatefulWrapper>
+  ),
+};

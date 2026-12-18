@@ -3,10 +3,13 @@
 import { useState } from "react";
 import { DocsPageLayout, CliInstallBlock } from "@/features/docs/components";
 import { CodeBlock } from "@/features/cookbook/components/CodeBlock";
-import { Dialog } from "@/ui/Dialog";
+import { UI_TEMPLATES } from "@/lib/ui-templates.generated";
+import { Dialog, type DialogSize } from "@/ui/Dialog";
 import { Button } from "@/ui/Button";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZES: DialogSize[] = ["sm", "md", "lg", "xl"];
 
 const TOC_ITEMS = [
   { label: "Theme Preview", href: "#comparison" },
@@ -44,172 +47,13 @@ const [open, setOpen] = useState(false);
   ...
 </Dialog>`;
 
-const COPY_PASTE_SNIPPET = `"use client";
-
-import { useEffect, useRef, HTMLAttributes, ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { cn } from "@/lib/utils";
-import { useAnimatedMount } from "@/hooks/use-animated-mount";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-export type DialogSize = "sm" | "md" | "lg" | "xl";
-
-export interface DialogProps {
-  open: boolean;
-  onClose: () => void;
-  size?: DialogSize;
-  children: ReactNode;
-  className?: string;
-}
-
-export interface DialogHeaderProps extends HTMLAttributes<HTMLDivElement> {
-  children: ReactNode;
-}
-
-export interface DialogTitleProps extends HTMLAttributes<HTMLHeadingElement> {
-  children: ReactNode;
-}
-
-export interface DialogDescriptionProps extends HTMLAttributes<HTMLParagraphElement> {
-  children: ReactNode;
-}
-
-export interface DialogContentProps extends HTMLAttributes<HTMLDivElement> {
-  children: ReactNode;
-}
-
-export interface DialogFooterProps extends HTMLAttributes<HTMLDivElement> {
-  children: ReactNode;
-}
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const SIZE_CLASSES: Record<DialogSize, string> = {
-  sm: "max-w-sm",
-  md: "max-w-md",
-  lg: "max-w-lg",
-  xl: "max-w-xl",
-};
-
-// ─── Sub-components ───────────────────────────────────────────────────────────
-
-Dialog.Header = function DialogHeader({ children, className, ...props }: DialogHeaderProps) {
-  return (
-    <div className={cn("px-6 pt-6 pb-4", className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-Dialog.Title = function DialogTitle({ children, className, ...props }: DialogTitleProps) {
-  return (
-    <h2 className={cn("text-lg font-semibold text-slate-900 dark:text-white pr-8", className)} {...props}>
-      {children}
-    </h2>
-  );
-}
-
-Dialog.Description = function DialogDescription({ children, className, ...props }: DialogDescriptionProps) {
-  return (
-    <p className={cn("mt-1.5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed", className)} {...props}>
-      {children}
-    </p>
-  );
-}
-
-Dialog.Content = function DialogContent({ children, className, ...props }: DialogContentProps) {
-  return (
-    <div className={cn("px-6 py-2", className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-Dialog.Footer = function DialogFooter({ children, className, ...props }: DialogFooterProps) {
-  return (
-    <div className={cn("px-6 py-4 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-[#1f2937]", className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-// ─── Dialog ───────────────────────────────────────────────────────────────────
-
-export function Dialog({ open, onClose, size = "md", children, className }: DialogProps) {
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const { mounted, visible } = useAnimatedMount(open, 200);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-
-    document.addEventListener("keydown", handleKey);
-    document.body.style.overflow = "hidden";
-
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = "";
-    };
-  }, [open, onClose]);
-
-  if (!mounted) return null;
-
-  const panel = (
-    <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
-      }}
-    >
-      {/* Backdrop */}
-      <div
-        className={cn(
-          "absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-200",
-          visible ? "opacity-100" : "opacity-0"
-        )}
-      />
-
-      {/* Panel */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        className={cn(
-          "relative w-full rounded-2xl bg-white dark:bg-[#161b22] shadow-2xl shadow-black/20",
-          "border border-slate-200 dark:border-[#1f2937]",
-          "transition-all duration-200",
-          visible ? "opacity-100 scale-100" : "opacity-0 scale-95",
-          SIZE_CLASSES[size],
-          className
-        )}
-      >
-        {/* Close button */}
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1f2937] hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
-          aria-label="Close dialog"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 16 16" fill="none">
-            <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </button>
-
-        {children}
-      </div>
-    </div>
-  );
-
-  return createPortal(panel, document.body);
-}`;
+const COPY_PASTE_SNIPPET = UI_TEMPLATES.Dialog ?? "";
 
 const PROPS_ROWS = [
   { prop: "open", type: "boolean", default: "—", description: "Controls dialog visibility." },
   { prop: "onClose", type: "() => void", default: "—", description: "Called when Escape is pressed, backdrop is clicked, or the × button is clicked." },
   { prop: "size", type: '"sm" | "md" | "lg" | "xl"', default: '"md"', description: "Controls max-width of the dialog panel." },
+  { prop: "closeDisabled", type: "boolean", default: "false", description: "Prevents closing via Escape key, backdrop click, or the × close button." },
   { prop: "children", type: "ReactNode", default: "—", description: "Dialog content, typically composed with sub-components." },
   { prop: "className", type: "string", default: "—", description: "Extra classes applied to the dialog panel." },
 ];
@@ -298,6 +142,7 @@ type DialogId = "confirm" | "edit" | "details";
 
 export default function DialogDocPage() {
   const [openDialog, setOpenDialog] = useState<DialogId | null>(null);
+  const [activeSize, setActiveSize] = useState<DialogSize>("md");
 
   return (
     <DocsPageLayout tocItems={TOC_ITEMS}>
@@ -372,8 +217,27 @@ export default function DialogDocPage() {
               <span className="material-symbols-outlined text-[13px]">open_in_new</span>
             </span>
           </a>
-          <div className="rounded-xl border border-slate-200 dark:border-[#1f2937] bg-white dark:bg-[#161b22] p-6 shadow-xs space-y-4">
-            <p className="text-sm text-slate-500 dark:text-slate-400">Click a button to open the corresponding dialog.</p>
+          <div className="rounded-xl border border-slate-200 dark:border-[#1f2937] bg-white dark:bg-[#161b22] p-6 shadow-xs space-y-5">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">Size</span>
+              <div className="flex gap-1.5">
+                {SIZES.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setActiveSize(s)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                      activeSize === s
+                        ? "bg-primary text-white"
+                        : "bg-slate-100 dark:bg-[#1f2937] text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#2d3748]"
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Click a button to open the corresponding dialog at size <code>{activeSize}</code>.</p>
             <div className="flex flex-wrap gap-3">
               <Button variant="destructive" onClick={() => setOpenDialog("confirm")}>
                 Confirm Delete
@@ -387,8 +251,8 @@ export default function DialogDocPage() {
             </div>
           </div>
 
-          {/* Confirm Delete — sm */}
-          <Dialog open={openDialog === "confirm"} onClose={() => setOpenDialog(null)} size="sm">
+          {/* Confirm Delete */}
+          <Dialog open={openDialog === "confirm"} onClose={() => setOpenDialog(null)} size={activeSize}>
             <Dialog.Header>
               <Dialog.Title>Delete item?</Dialog.Title>
               <Dialog.Description>
@@ -401,8 +265,8 @@ export default function DialogDocPage() {
             </Dialog.Footer>
           </Dialog>
 
-          {/* Edit Profile — md */}
-          <Dialog open={openDialog === "edit"} onClose={() => setOpenDialog(null)} size="md">
+          {/* Edit Profile */}
+          <Dialog open={openDialog === "edit"} onClose={() => setOpenDialog(null)} size={activeSize}>
             <Dialog.Header>
               <Dialog.Title>Edit Profile</Dialog.Title>
               <Dialog.Description>
@@ -439,8 +303,8 @@ export default function DialogDocPage() {
             </Dialog.Footer>
           </Dialog>
 
-          {/* View Details — lg */}
-          <Dialog open={openDialog === "details"} onClose={() => setOpenDialog(null)} size="lg">
+          {/* View Details */}
+          <Dialog open={openDialog === "details"} onClose={() => setOpenDialog(null)} size={activeSize}>
             <Dialog.Header>
               <Dialog.Title>Package details</Dialog.Title>
               <Dialog.Description>

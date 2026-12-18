@@ -60,3 +60,46 @@ export const Warning: Story = {
     </StatefulWrapper>
   ),
 };
+
+export const LoadingState: Story = {
+  render: () => (
+    <StatefulWrapper initial>
+      {(open, setOpen) => (
+        <StorySurface>
+          <Button variant="destructive" onClick={() => setOpen(true)}>Open loading state</Button>
+          <AlertDialog
+            open={open}
+            onClose={() => setOpen(false)}
+            onConfirm={() => {}}
+            title="Deleting workspace..."
+            description="Both Cancel and Confirm actions are locked while the request is in flight."
+            variant="destructive"
+            confirmLabel="Deleting"
+            isLoading
+          />
+        </StorySurface>
+      )}
+    </StatefulWrapper>
+  ),
+};
+
+export const CloseDisabled: Story = {
+  render: () => (
+    <StatefulWrapper initial>
+      {(open, setOpen) => (
+        <StorySurface>
+          <Button onClick={() => setOpen(true)}>Open mandatory acknowledgement</Button>
+          <AlertDialog
+            open={open}
+            onClose={() => setOpen(false)}
+            onConfirm={() => setOpen(false)}
+            title="Accept updated terms?"
+            description="Cancel is disabled so the user must explicitly confirm to proceed."
+            confirmLabel="Accept & Continue"
+            closeDisabled
+          />
+        </StorySurface>
+      )}
+    </StatefulWrapper>
+  ),
+};

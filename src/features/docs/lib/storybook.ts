@@ -1,10 +1,19 @@
 const STORYBOOK_BASE_URL = "https://storybook.reactprinciples.dev";
 
 const STORYBOOK_TITLE_SEGMENT_BY_COMPONENT: Record<string, string> = {
+  "adaptive-popover": "adaptivepopover",
   "alert-dialog": "alertdialog",
+  "bottom-sheet": "bottomsheet",
+  "code-block": "codeblock",
   "date-picker": "datepicker",
   "dropdown-menu": "dropdownmenu",
+  "event-calendar": "eventcalendar",
+  "inline-edit": "inlineedit",
+  "kanban-board": "kanbanboard",
   "radio-group": "radiogroup",
+  "time-picker": "timepicker",
+  "video-player": "videoplayer",
+  "viewport-guide": "viewportguide",
 };
 
 const STORYBOOK_STORY_SEGMENT_BY_COMPONENT: Record<string, string> = {

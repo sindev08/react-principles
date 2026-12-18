@@ -253,50 +253,517 @@ Accordion.Content = function AccordionContent({ children, className, ...props }:
     </div>
   );
 }`,
-  "Alert": `import type { ButtonHTMLAttributes, HTMLAttributes } from "react";
+  "AdaptivePopover": `"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+import { useAnimatedMount } from "@/hooks/use-animated-mount";
+import { BottomSheet, type BottomSheetSize } from "./BottomSheet";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type AdaptivePopoverAlign = "start" | "center" | "end";
+export type AdaptivePopoverPlacement = "top" | "bottom";
+
+export interface AdaptivePopoverProps {
+  triggerRef: RefObject<HTMLElement | null>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  mobileTitle?: ReactNode;
+  mobileDescription?: ReactNode;
+  mobileFooter?: ReactNode;
+  mobileSize?: BottomSheetSize;
+  bottomSheet?: boolean;
+  align?: AdaptivePopoverAlign;
+  matchTriggerWidth?: boolean;
+  widthClassName?: string;
+  sideOffset?: number;
+  id?: string;
+  ariaLabel?: string;
+  children: ReactNode;
+  className?: string;
+}
+
+interface FloatingCoords {
+  top: number;
+  left: number;
+  width?: number;
+  maxHeight: number;
+  placement: AdaptivePopoverPlacement;
+}
+
+// ─── Constants & Viewport Hook ────────────────────────────────────────────────
+
+const VIEWPORT_MARGIN = 12;
+const DESKTOP_MEDIA_QUERY = "(min-width: 640px)";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function subscribeDesktopMedia(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
+function getDesktopSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function getDesktopServerSnapshot(): boolean {
+  return true;
+}
+
+function useIsDesktop(): boolean {
+  return useSyncExternalStore(
+    subscribeDesktopMedia,
+    getDesktopSnapshot,
+    getDesktopServerSnapshot,
+  );
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function AdaptivePopover({
+  triggerRef,
+  open,
+  onOpenChange,
+  mobileTitle,
+  mobileDescription,
+  mobileFooter,
+  mobileSize = "md",
+  bottomSheet = true,
+  align = "start",
+  matchTriggerWidth = false,
+  widthClassName,
+  sideOffset = 8,
+  id,
+  ariaLabel,
+  children,
+  className,
+}: AdaptivePopoverProps) {
+  const isDesktop = useIsDesktop();
+  const { mounted, visible } = useAnimatedMount(
+    open && (isDesktop || !bottomSheet),
+    150,
+  );
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const [coords, setCoords] = useState<FloatingCoords>({
+    top: 0,
+    left: 0,
+    width: undefined,
+    maxHeight: 420,
+    placement: "bottom",
+  });
+
+  const updatePosition = useCallback(() => {
+    const anchor = triggerRef.current;
+    if (!anchor || typeof window === "undefined") return;
+
+    const rect = anchor.getBoundingClientRect();
+    const viewportW = window.innerWidth || 1024;
+    const viewportH = window.innerHeight || 768;
+
+    const measuredWidth =
+      matchTriggerWidth && rect.width > 0
+        ? rect.width
+        : popoverRef.current?.offsetWidth || 320;
+    const clampedWidth = Math.min(
+      measuredWidth,
+      Math.max(200, viewportW - VIEWPORT_MARGIN * 2),
+    );
+    const measuredHeight = popoverRef.current?.offsetHeight || 280;
+
+    let rawLeft = rect.left;
+    if (align === "center") {
+      rawLeft = rect.left + rect.width / 2 - clampedWidth / 2;
+    } else if (align === "end") {
+      rawLeft = rect.right - clampedWidth;
+    }
+
+    const left = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(rawLeft, viewportW - clampedWidth - VIEWPORT_MARGIN),
+    );
+
+    const spaceBelow = viewportH - rect.bottom - VIEWPORT_MARGIN;
+    const spaceAbove = rect.top - VIEWPORT_MARGIN;
+    const placeAbove =
+      spaceBelow < measuredHeight + sideOffset && spaceAbove > spaceBelow;
+
+    const top = placeAbove
+      ? Math.max(VIEWPORT_MARGIN, rect.top - measuredHeight - sideOffset)
+      : rect.bottom + sideOffset;
+
+    const availableSpace = (placeAbove ? spaceAbove : spaceBelow) - sideOffset;
+    const maxHeight = Math.max(180, availableSpace);
+
+    setCoords({
+      top,
+      left,
+      width: matchTriggerWidth && rect.width > 0 ? clampedWidth : undefined,
+      maxHeight,
+      placement: placeAbove ? "top" : "bottom",
+    });
+  }, [triggerRef, matchTriggerWidth, align, sideOffset]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || (!isDesktop && bottomSheet)) return;
+
+    updatePosition();
+
+    const handleViewportChange = () => updatePosition();
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("scroll", handleViewportChange, true);
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => updatePosition());
+      if (popoverRef.current) observer.observe(popoverRef.current);
+      if (triggerRef.current) observer.observe(triggerRef.current);
+    }
+
+    return () => {
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("scroll", handleViewportChange, true);
+      observer?.disconnect();
+    };
+  }, [open, isDesktop, bottomSheet, updatePosition, triggerRef]);
+
+  useEffect(() => {
+    if (!open || (!isDesktop && bottomSheet)) return;
+
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        popoverRef.current?.contains(target) ||
+        triggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onOpenChange(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onOpenChange(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, isDesktop, bottomSheet, onOpenChange, triggerRef]);
+
+  if (!isDesktop && bottomSheet) {
+    return (
+      <BottomSheet
+        open={open}
+        onOpenChange={onOpenChange}
+        title={mobileTitle}
+        description={mobileDescription}
+        footer={mobileFooter}
+        size={mobileSize}
+        desktopCentered={false}
+        ariaLabel={
+          ariaLabel ?? (typeof mobileTitle === "string" ? mobileTitle : "Options")
+        }
+      >
+        <div id={id}>{children}</div>
+      </BottomSheet>
+    );
+  }
+
+  if (!mounted || typeof document === "undefined") {
+    return null;
+  }
+
+  const floatingStyle: CSSProperties = {
+    position: "fixed",
+    top: coords.top,
+    left: coords.left,
+    width: coords.width,
+    maxHeight: coords.maxHeight,
+  };
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      id={id}
+      role="dialog"
+      aria-modal="false"
+      aria-hidden={!open || undefined}
+      aria-label={ariaLabel}
+      data-placement={coords.placement}
+      style={floatingStyle}
+      className={cn(
+        "z-50 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-3 text-slate-900 shadow-xl shadow-black/10",
+        "dark:border-[#1f2937] dark:bg-[#161b22] dark:text-white dark:shadow-black/30",
+        "transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        coords.placement === "top" ? "origin-bottom" : "origin-top",
+        visible
+          ? "scale-100 opacity-100"
+          : "pointer-events-none scale-95 opacity-0",
+        !matchTriggerWidth && (widthClassName ?? "w-80"),
+        matchTriggerWidth && widthClassName,
+        className,
+      )}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}`,
+  "Alert": `"use client";
+
+import {
+  createContext,
+  useContext,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/utils";
 
+// ─── Types ────────────────────────────────────────────────────────────────────
+
 export type AlertVariant = "default" | "success" | "warning" | "error" | "info";
+export type AlertSize = "sm" | "md" | "lg";
 
 export interface AlertProps extends HTMLAttributes<HTMLDivElement> {
   variant?: AlertVariant;
+  size?: AlertSize;
+  showIcon?: boolean;
+  icon?: ReactNode;
+  dismissible?: boolean;
+  onDismiss?: () => void;
+  inline?: boolean;
 }
 
+// ─── Context ──────────────────────────────────────────────────────────────────
+
+const AlertContext = createContext<{ inline: boolean }>({ inline: true });
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
 const VARIANT_CLASSES: Record<AlertVariant, string> = {
-  default: "border-slate-200 bg-white dark:border-[#1f2937] dark:bg-[#161b22]",
+  default:
+    "border-slate-200 bg-white text-slate-700 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-300",
   success: [
-    "border-green-300 bg-green-50 dark:border-green-900 dark:bg-green-950/30",
+    "border-green-300 bg-green-50 text-green-800 dark:border-green-900 dark:bg-green-950/30 dark:text-slate-300",
     "[&_.alert-title]:text-green-900 dark:[&_.alert-title]:text-white",
     "[&_.alert-desc]:text-green-700 dark:[&_.alert-desc]:text-slate-400",
   ].join(" "),
   warning: [
-    "border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30",
+    "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-slate-300",
     "[&_.alert-title]:text-amber-900 dark:[&_.alert-title]:text-white",
     "[&_.alert-desc]:text-amber-700 dark:[&_.alert-desc]:text-slate-400",
   ].join(" "),
   error: [
-    "border-red-300 bg-red-50 dark:border-red-900 dark:bg-red-950/30",
+    "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-slate-300",
     "[&_.alert-title]:text-red-900 dark:[&_.alert-title]:text-white",
     "[&_.alert-desc]:text-red-700 dark:[&_.alert-desc]:text-slate-400",
   ].join(" "),
   info: [
-    "border-blue-300 bg-blue-50 dark:border-blue-900 dark:bg-blue-950/30",
+    "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-slate-300",
     "[&_.alert-title]:text-blue-900 dark:[&_.alert-title]:text-white",
     "[&_.alert-desc]:text-blue-700 dark:[&_.alert-desc]:text-slate-400",
   ].join(" "),
 };
 
-export function Alert({ variant = "default", className, ...props }: AlertProps) {
+const ICON_COLOR_CLASSES: Record<AlertVariant, string> = {
+  default: "text-slate-500 dark:text-slate-400",
+  success: "text-green-600 dark:text-green-400",
+  warning: "text-amber-600 dark:text-amber-400",
+  error: "text-red-600 dark:text-red-400",
+  info: "text-blue-600 dark:text-blue-400",
+};
+
+const SIZE_CLASSES: Record<
+  AlertSize,
+  { container: string; icon: string; text: string }
+> = {
+  sm: { container: "px-3 py-2.5 gap-2.5", icon: "h-4 w-4", text: "text-xs" },
+  md: { container: "p-4 gap-3", icon: "h-4.5 w-4.5", text: "text-sm" },
+  lg: { container: "p-5 gap-3.5", icon: "h-5 w-5", text: "text-base" },
+};
+
+function DefaultVariantIcon({
+  variant,
+  className,
+}: {
+  variant: AlertVariant;
+  className?: string;
+}) {
+  if (variant === "success") {
+    return (
+      <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.6" />
+        <path
+          d="M6.75 10.25 9 12.5l4.25-4.75"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (variant === "warning") {
+    return (
+      <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path
+          d="M8.485 3.495a1.75 1.75 0 0 1 3.03 0l6.28 10.875A1.75 1.75 0 0 1 16.28 17H3.72a1.75 1.75 0 0 1-1.515-2.63L8.485 3.495zM10 8v3.25m0 2.25v.5"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (variant === "error") {
+    return (
+      <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.6" />
+        <path
+          d="M12.25 7.75 7.75 12.25M7.75 7.75l4.5 4.5"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
   return (
-    <div
-      role="alert"
-      className={cn("rounded-xl border p-4", VARIANT_CLASSES[variant], className)}
-      {...props}
-    />
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M10 9v4.5M10 6.5v.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 
-Alert.Title = function AlertTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function Alert({
+  variant = "default",
+  size = "md",
+  showIcon = true,
+  icon,
+  dismissible = true,
+  onDismiss,
+  inline = true,
+  className,
+  children,
+  ...props
+}: AlertProps) {
+  const [dismissed, setDismissed] = useState(false);
+
+  if (dismissed) return null;
+
+  const s = SIZE_CLASSES[size];
+  const renderedIcon =
+    icon !== undefined ? (
+      icon
+    ) : showIcon ? (
+      <DefaultVariantIcon variant={variant} className={s.icon} />
+    ) : null;
+
+  return (
+    <AlertContext.Provider value={{ inline }}>
+      <div
+        role="alert"
+        className={cn(
+          "flex rounded-xl border transition-colors",
+          inline ? "items-center" : "items-start",
+          s.container,
+          s.text,
+          VARIANT_CLASSES[variant],
+          className,
+        )}
+        {...props}
+      >
+        {renderedIcon && (
+          <span
+            className={cn(
+              "shrink-0",
+              !inline && "mt-0.5",
+              ICON_COLOR_CLASSES[variant],
+            )}
+          >
+            {renderedIcon}
+          </span>
+        )}
+
+        <div
+          className={cn(
+            "min-w-0 flex-1",
+            inline && "flex flex-wrap items-center gap-x-2.5 gap-y-1",
+          )}
+        >
+          {children}
+        </div>
+
+        {dismissible && (
+          <button
+            type="button"
+            aria-label="Dismiss alert"
+            onClick={() => {
+              setDismissed(true);
+              onDismiss?.();
+            }}
+            className={cn(
+              "shrink-0 rounded-md p-1 text-slate-400 transition-colors",
+              "hover:bg-black/5 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            )}
+          >
+            <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M12 4L4 12M4 4l8 8"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
+    </AlertContext.Provider>
+  );
+}
+
+export function AlertTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
   return (
     <h4
       className={cn("alert-title text-sm font-semibold text-slate-900 dark:text-white", className)}
@@ -305,39 +772,63 @@ Alert.Title = function AlertTitle({ className, ...props }: HTMLAttributes<HTMLHe
   );
 }
 
-Alert.Description = function AlertDescription({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
+export function AlertDescription({
+  className,
+  ...props
+}: HTMLAttributes<HTMLParagraphElement>) {
+  const { inline } = useContext(AlertContext);
+
   return (
     <p
-      className={cn("alert-desc mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400", className)}
+      className={cn(
+        "alert-desc text-xs leading-relaxed text-slate-600 dark:text-slate-400",
+        !inline && "mt-1 first:mt-0",
+        className,
+      )}
       {...props}
     />
   );
 }
 
-Alert.Footer = function AlertFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function AlertFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  const { inline } = useContext(AlertContext);
+
   return (
     <div
-      className={cn("mt-3 flex items-center gap-2", className)}
+      className={cn(
+        "flex items-center gap-2",
+        inline ? "ml-auto shrink-0" : "mt-3",
+        className,
+      )}
       {...props}
     />
   );
 }
 
-Alert.Action = function AlertAction({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function AlertAction({
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
       className={cn(
         "rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90",
-        className
+        "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+        className,
       )}
       {...props}
     />
   );
-}`,
+}
+
+Alert.Title = AlertTitle;
+Alert.Description = AlertDescription;
+Alert.Footer = AlertFooter;
+Alert.Action = AlertAction;`,
   "AlertDialog": `"use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useAnimatedMount } from "@/hooks/use-animated-mount";
@@ -345,6 +836,7 @@ import { useAnimatedMount } from "@/hooks/use-animated-mount";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type AlertDialogVariant = "destructive" | "warning" | "default";
+export type AlertDialogSize = "sm" | "md" | "lg" | "xl";
 
 export interface AlertDialogProps {
   open: boolean;
@@ -355,10 +847,46 @@ export interface AlertDialogProps {
   cancelLabel?: string;
   confirmLabel?: string;
   variant?: AlertDialogVariant;
+  size?: AlertDialogSize;
   isLoading?: boolean;
+  closeDisabled?: boolean;
+  closeOnEscape?: boolean;
+}
+
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<AlertDialogSize, string> = {
+  sm: "max-w-sm",
+  md: "max-w-md",
+  lg: "max-w-lg",
+  xl: "max-w-xl",
+};
 
 const CONFIRM_CLASSES: Record<AlertDialogVariant, string> = {
   destructive: "bg-red-500 hover:bg-red-600 text-white focus-visible:ring-red-400/40",
@@ -377,20 +905,31 @@ const ICON_BG: Record<AlertDialogVariant, string> = {
 function VariantIcon({ variant }: { variant: AlertDialogVariant }) {
   if (variant === "destructive") {
     return (
-      <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none">
-        <path d="M10 2a8 8 0 1 0 0 16A8 8 0 0 0 10 2zm0 5v4m0 2.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path
+          d="M10 2a8 8 0 1 0 0 16A8 8 0 0 0 10 2zm0 5v4m0 2.5v.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
       </svg>
     );
   }
   if (variant === "warning") {
     return (
-      <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none">
-        <path d="M8.485 3.495a1.75 1.75 0 0 1 3.03 0l6.28 10.875A1.75 1.75 0 0 1 16.28 17H3.72a1.75 1.75 0 0 1-1.515-2.63L8.485 3.495zM10 8v3m0 2.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path
+          d="M8.485 3.495a1.75 1.75 0 0 1 3.03 0l6.28 10.875A1.75 1.75 0 0 1 16.28 17H3.72a1.75 1.75 0 0 1-1.515-2.63L8.485 3.495zM10 8v3m0 2.5v.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     );
   }
   return (
-    <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none">
+    <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.5" />
       <path d="M10 6v4m0 2.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
@@ -401,7 +940,7 @@ function VariantIcon({ variant }: { variant: AlertDialogVariant }) {
 
 function Spinner() {
   return (
-    <svg className="h-4 w-4 animate-spin" viewBox="0 0 16 16" fill="none">
+    <svg className="h-4 w-4 animate-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
       <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
@@ -419,28 +958,82 @@ export function AlertDialog({
   cancelLabel = "Cancel",
   confirmLabel = "Confirm",
   variant = "default",
+  size = "md",
   isLoading = false,
+  closeDisabled = false,
+  closeOnEscape = false,
 }: AlertDialogProps) {
   const { mounted, visible } = useAnimatedMount(open, 200);
   const panelRef = useRef<HTMLDivElement>(null);
+  const baseId = useId();
+  const titleId = \`\${baseId}-title\`;
+  const descriptionId = \`\${baseId}-desc\`;
 
-  // Scroll lock + focus trap — no Escape dismiss (by design)
+  // Freeze content snapshot while open so exit animations never flash empty text
+  const [frozen, setFrozen] = useState({
+    title,
+    description,
+    cancelLabel,
+    confirmLabel,
+    variant,
+  });
+
+  if (
+    open &&
+    (!Object.is(frozen.title, title) ||
+      !Object.is(frozen.description, description) ||
+      !Object.is(frozen.cancelLabel, cancelLabel) ||
+      !Object.is(frozen.confirmLabel, confirmLabel) ||
+      !Object.is(frozen.variant, variant))
+  ) {
+    setFrozen({ title, description, cancelLabel, confirmLabel, variant });
+  }
+
+  const active = open
+    ? { title, description, cancelLabel, confirmLabel, variant }
+    : frozen;
+
+  const isDismissDisabled = isLoading || closeDisabled;
+
+  // Ref-counted body scroll lock
   useEffect(() => {
     if (!open) return;
-    document.body.style.overflow = "hidden";
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Focus trap + optional Escape dismiss
+  useEffect(() => {
+    if (!open) return;
 
     const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (closeOnEscape && !isLoading && !closeDisabled) {
+          e.stopPropagation();
+          onClose();
+        }
+        return;
+      }
+
       if (e.key === "Tab" && panelRef.current) {
         const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
         );
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const activeEl = document.activeElement;
+        const isInside = activeEl ? panelRef.current.contains(activeEl) : false;
+
+        if (!isInside) {
+          e.preventDefault();
+          first?.focus();
+        } else if (e.shiftKey && activeEl === first) {
           e.preventDefault();
           last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && activeEl === last) {
           e.preventDefault();
           first?.focus();
         }
@@ -449,20 +1042,26 @@ export function AlertDialog({
 
     document.addEventListener("keydown", handleKey);
     return () => {
-      document.body.style.overflow = "";
       document.removeEventListener("keydown", handleKey);
     };
-  }, [open]);
+  }, [open, closeOnEscape, isLoading, closeDisabled, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
   const panel = (
     // Backdrop — clicking does NOT close (intentional)
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div
+      aria-hidden={!open || undefined}
+      className={cn(
+        "fixed inset-0 z-50 flex items-center justify-center p-4",
+        !open && "pointer-events-none",
+      )}
+    >
       <div
+        aria-hidden="true"
         className={cn(
           "absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-200",
-          visible ? "opacity-100" : "opacity-0"
+          visible ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       />
 
@@ -470,50 +1069,73 @@ export function AlertDialog({
         ref={panelRef}
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="alert-title"
-        aria-describedby="alert-desc"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
         className={cn(
-          "relative w-full max-w-md rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937] shadow-2xl shadow-black/20",
+          "relative w-full rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-black/20 dark:border-[#1f2937] dark:bg-[#161b22]",
+          SIZE_CLASSES[size],
           "transition-all duration-200",
-          visible ? "opacity-100 scale-100" : "opacity-0 scale-95"
+          visible ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0",
         )}
       >
         <div className="p-6">
           {/* Icon + Title */}
           <div className="flex items-start gap-4">
-            <div className={cn("mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full", ICON_BG[variant])}>
-              <VariantIcon variant={variant} />
+            <div
+              className={cn(
+                "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+                ICON_BG[active.variant],
+              )}
+            >
+              <VariantIcon variant={active.variant} />
             </div>
-            <div className="flex-1 min-w-0">
-              <h2 id="alert-title" className="text-base font-semibold text-slate-900 dark:text-white leading-snug">
-                {title}
+            <div className="min-w-0 flex-1">
+              <h2
+                id={titleId}
+                className="text-base font-semibold leading-snug text-slate-900 dark:text-white"
+              >
+                {active.title}
               </h2>
-              <p id="alert-desc" className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {description}
+              <p
+                id={descriptionId}
+                className="mt-1.5 text-sm leading-relaxed text-slate-500 dark:text-slate-400"
+              >
+                {active.description}
               </p>
             </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-6 pb-6 flex items-center justify-end gap-3">
+        <div className="flex items-center justify-end gap-3 px-6 pb-6">
           <button
-            onClick={onClose}
-            disabled={isLoading}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-[#1f2937] hover:bg-slate-50 dark:hover:bg-[#1f2937] disabled:opacity-50 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40"
+            type="button"
+            onClick={() => {
+              if (!isDismissDisabled) onClose();
+            }}
+            disabled={isDismissDisabled}
+            className={cn(
+              "rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 transition-colors",
+              "hover:bg-slate-50 dark:border-[#1f2937] dark:text-slate-300 dark:hover:bg-[#1f2937]",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+              "disabled:cursor-not-allowed disabled:opacity-50",
+            )}
           >
-            {cancelLabel}
+            {active.cancelLabel}
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             disabled={isLoading}
             className={cn(
-              "inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-70 transition-colors focus-visible:outline-hidden focus-visible:ring-2",
-              CONFIRM_CLASSES[variant]
+              "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+              "focus-visible:outline-hidden focus-visible:ring-2",
+              "disabled:cursor-not-allowed disabled:opacity-70",
+              CONFIRM_CLASSES[active.variant],
             )}
           >
             {isLoading && <Spinner />}
-            {confirmLabel}
+            {active.confirmLabel}
           </button>
         </div>
       </div>
@@ -633,48 +1255,756 @@ Avatar.Fallback = function AvatarFallback({ className, style, children }: { clas
 
   return <span className={cn("font-semibold uppercase", className)} style={style}>{children}</span>;
 }`,
-  "Badge": `import type { ReactNode } from "react";
+  "Badge": `import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export type BadgeVariant = "default" | "success" | "warning" | "error" | "info" | "outline";
+export type BadgeVariant =
+  | "default"
+  | "success"
+  | "warning"
+  | "error"
+  | "info"
+  | "outline";
 export type BadgeSize = "sm" | "md" | "lg";
 
-export interface BadgeProps {
+export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
   size?: BadgeSize;
+  dot?: boolean;
+  icon?: ReactNode;
   children: ReactNode;
   className?: string;
 }
 
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   default: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  success: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400",
-  warning: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
+  success:
+    "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400",
+  warning:
+    "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400",
   error: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400",
   info: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400",
-  outline: "border border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-400",
+  outline:
+    "border border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-400",
+};
+
+const DOT_CLASSES: Record<BadgeVariant, string> = {
+  default: "bg-slate-500 dark:bg-slate-400",
+  success: "bg-green-500 dark:bg-green-400",
+  warning: "bg-amber-500 dark:bg-amber-400",
+  error: "bg-red-500 dark:bg-red-400",
+  info: "bg-blue-500 dark:bg-blue-400",
+  outline: "bg-slate-500 dark:bg-slate-400",
 };
 
 const SIZE_CLASSES: Record<BadgeSize, string> = {
-  sm: "text-[10px] px-2 py-0.5",
-  md: "text-xs px-2.5 py-0.5",
-  lg: "text-sm px-3 py-1",
+  sm: "text-[10px] px-2 py-0.5 gap-1 [&_svg]:size-2.5",
+  md: "text-xs px-2.5 py-0.5 gap-1.5 [&_svg]:size-3",
+  lg: "text-sm px-3 py-1 gap-1.5 [&_svg]:size-3.5",
 };
 
-export function Badge({ variant = "default", size = "md", children, className }: BadgeProps) {
+export const Badge = forwardRef<HTMLSpanElement, BadgeProps>(function Badge(
+  {
+    variant = "default",
+    size = "md",
+    dot = false,
+    icon,
+    children,
+    className,
+    ...props
+  },
+  ref,
+) {
   return (
     <span
+      ref={ref}
       className={cn(
-        "inline-flex items-center font-medium rounded-full",
+        "inline-flex items-center rounded-full font-medium",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,
       )}
+      {...props}
     >
+      {dot && (
+        <span
+          aria-hidden="true"
+          data-badge-dot={variant}
+          className={cn(
+            "h-1.5 w-1.5 shrink-0 rounded-full",
+            DOT_CLASSES[variant],
+          )}
+        />
+      )}
+      {icon !== undefined && icon !== null && (
+        <span
+          aria-hidden="true"
+          className="inline-flex shrink-0 items-center justify-center"
+        >
+          {icon}
+        </span>
+      )}
       {children}
     </span>
   );
-}`,
+});`,
+  "BottomSheet": `"use client";
+
+import {
+  Children,
+  createContext,
+  isValidElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type TouchEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+import { useAnimatedMount } from "@/hooks/use-animated-mount";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type BottomSheetSize = "sm" | "md" | "lg" | "full";
+
+export interface BottomSheetProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title?: ReactNode;
+  description?: ReactNode;
+  footer?: ReactNode;
+  size?: BottomSheetSize;
+  showHandle?: boolean;
+  showCloseButton?: boolean;
+  closeDisabled?: boolean;
+  desktopCentered?: boolean;
+  ariaLabel?: string;
+  children: ReactNode;
+  className?: string;
+}
+
+export interface BottomSheetHeaderProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
+
+export interface BottomSheetTitleProps extends HTMLAttributes<HTMLHeadingElement> {
+  children: ReactNode;
+}
+
+export interface BottomSheetDescriptionProps extends HTMLAttributes<HTMLParagraphElement> {
+  children: ReactNode;
+}
+
+export interface BottomSheetBodyProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
+
+export interface BottomSheetFooterProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
+
+export interface BottomSheetCloseProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  children?: ReactNode;
+}
+
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
+}
+
+// ─── Context ──────────────────────────────────────────────────────────────────
+
+interface BottomSheetContextValue {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  closeDisabled: boolean;
+  titleId: string;
+  descriptionId: string;
+  onTitleMount: (mounted: boolean) => void;
+  onDescriptionMount: (mounted: boolean) => void;
+}
+
+const BottomSheetContext = createContext<BottomSheetContextValue | null>(null);
+
+function useBottomSheetContext(): BottomSheetContextValue {
+  const context = useContext(BottomSheetContext);
+  if (!context) {
+    throw new Error("BottomSheet sub-components must be used inside <BottomSheet>");
+  }
+  return context;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZE_MAX_HEIGHT_CLASSES: Record<BottomSheetSize, string> = {
+  sm: "max-h-[50dvh]",
+  md: "max-h-[75dvh]",
+  lg: "max-h-[88dvh]",
+  full: "h-[100dvh] max-h-[100dvh] rounded-t-none",
+};
+
+const DESKTOP_CENTERED_SIZE_CLASSES: Record<BottomSheetSize, string> = {
+  sm: "sm:max-w-sm sm:max-h-[80dvh]",
+  md: "sm:max-w-md sm:max-h-[85dvh]",
+  lg: "sm:max-w-lg sm:max-h-[88dvh]",
+  full: "sm:max-w-2xl sm:h-auto sm:max-h-[92dvh] sm:rounded-2xl",
+};
+
+const DESKTOP_DOCKED_SIZE_CLASSES: Record<BottomSheetSize, string> = {
+  sm: "sm:max-w-md sm:border-x",
+  md: "sm:max-w-lg sm:border-x",
+  lg: "sm:max-w-2xl sm:border-x",
+  full: "sm:max-w-none",
+};
+
+// ─── Sub-components ───────────────────────────────────────────────────────────
+
+function BottomSheetHeader({ children, className, ...props }: BottomSheetHeaderProps) {
+  return (
+    <div
+      className={cn(
+        "shrink-0 touch-none select-none border-b border-slate-100 px-5 pt-2 pb-3.5 dark:border-[#1f2937]",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+function BottomSheetTitle({ children, className, id, ...props }: BottomSheetTitleProps) {
+  const { titleId, onTitleMount } = useBottomSheetContext();
+
+  useEffect(() => {
+    onTitleMount(true);
+    return () => onTitleMount(false);
+  }, [onTitleMount]);
+
+  return (
+    <h2
+      id={id ?? titleId}
+      className={cn("pr-8 text-lg font-semibold text-slate-900 dark:text-white", className)}
+      {...props}
+    >
+      {children}
+    </h2>
+  );
+}
+
+function BottomSheetDescription({
+  children,
+  className,
+  id,
+  ...props
+}: BottomSheetDescriptionProps) {
+  const { descriptionId, onDescriptionMount } = useBottomSheetContext();
+
+  useEffect(() => {
+    onDescriptionMount(true);
+    return () => onDescriptionMount(false);
+  }, [onDescriptionMount]);
+
+  return (
+    <p
+      id={id ?? descriptionId}
+      className={cn("mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400", className)}
+      {...props}
+    >
+      {children}
+    </p>
+  );
+}
+
+const SWIPE_CLOSE_THRESHOLD = 72;
+
+function hasScrolledAncestor(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  let el = target instanceof HTMLElement ? target : null;
+  while (el && el !== boundary) {
+    if (el.scrollTop > 0) return true;
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function BottomSheetBody({ children, className, ...props }: BottomSheetBodyProps) {
+  return (
+    <div
+      className={cn("flex-1 overflow-y-auto overscroll-contain px-5 py-4", className)}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+function BottomSheetFooter({ children, className, ...props }: BottomSheetFooterProps) {
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-5 pt-3.5 pb-1 dark:border-[#1f2937]",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
+
+function BottomSheetClose({
+  children = "Close",
+  className,
+  onClick,
+  disabled,
+  ...props
+}: BottomSheetCloseProps) {
+  const { onOpenChange, closeDisabled } = useBottomSheetContext();
+  const isDisabled = disabled ?? closeDisabled;
+
+  return (
+    <button
+      type="button"
+      disabled={isDisabled}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!isDisabled) {
+          onOpenChange(false);
+        }
+      }}
+      className={cn(
+        "inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+        "bg-slate-100 text-slate-900 hover:bg-slate-200",
+        "dark:bg-[#1f2937] dark:text-white dark:hover:bg-[#161b22]",
+        "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+        "disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ─── Main Component ───────────────────────────────────────────────────────────
+
+export function BottomSheet({
+  open,
+  onOpenChange,
+  title,
+  description,
+  footer,
+  size = "md",
+  showHandle = true,
+  showCloseButton = true,
+  closeDisabled = false,
+  desktopCentered = true,
+  ariaLabel,
+  children,
+  className,
+}: BottomSheetProps) {
+  const { mounted, visible } = useAnimatedMount(open, 280);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const baseId = useId();
+  const titleId = \`\${baseId}-title\`;
+  const descriptionId = \`\${baseId}-description\`;
+
+  const [titleCount, setTitleCount] = useState(0);
+  const [descriptionCount, setDescriptionCount] = useState(0);
+  const [dragOffset, setDragOffset] = useState(0);
+  const dragOffsetRef = useRef(0);
+  const dragStartYRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  // Freeze content snapshot while open so exit animations never flash empty content
+  const [frozenContent, setFrozenContent] = useState<{
+    children: ReactNode;
+    title?: ReactNode;
+    description?: ReactNode;
+    footer?: ReactNode;
+  }>({ children, title, description, footer });
+
+  if (
+    open &&
+    (!Object.is(frozenContent.children, children) ||
+      !Object.is(frozenContent.title, title) ||
+      !Object.is(frozenContent.description, description) ||
+      !Object.is(frozenContent.footer, footer))
+  ) {
+    setFrozenContent({ children, title, description, footer });
+  }
+
+  const activeChildren = open ? children : frozenContent.children;
+  const activeTitle = open ? title : frozenContent.title;
+  const activeDescription = open ? description : frozenContent.description;
+  const activeFooter = open ? footer : frozenContent.footer;
+
+  const onTitleMount = useCallback((isMounted: boolean) => {
+    setTitleCount((c) => Math.max(0, c + (isMounted ? 1 : -1)));
+  }, []);
+
+  const onDescriptionMount = useCallback((isMounted: boolean) => {
+    setDescriptionCount((c) => Math.max(0, c + (isMounted ? 1 : -1)));
+  }, []);
+
+  // Ref-counted body scroll lock
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Escape key & focus trap
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (!closeDisabled) {
+          event.stopPropagation();
+          onOpenChange(false);
+        }
+        return;
+      }
+
+      if (event.key === "Tab" && panelRef.current) {
+        const focusable = panelRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        const isInside = active ? panelRef.current.contains(active) : false;
+
+        if (!isInside) {
+          event.preventDefault();
+          first?.focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, closeDisabled, onOpenChange]);
+
+  const canStartSwipeDismiss = useCallback(
+    (target: EventTarget | null): boolean => {
+      if (closeDisabled || !open) return false;
+      if (
+        desktopCentered &&
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(min-width: 640px)").matches
+      ) {
+        return false;
+      }
+      if (target instanceof HTMLElement && target.closest("input, textarea, select, [data-no-sheet-drag]")) {
+        return false;
+      }
+      return !hasScrolledAncestor(target, panelRef.current);
+    },
+    [closeDisabled, open, desktopCentered],
+  );
+
+  const finishSwipeDrag = useCallback(() => {
+    if (dragStartYRef.current === null) return;
+    const shouldClose = dragOffsetRef.current >= SWIPE_CLOSE_THRESHOLD && !closeDisabled;
+    dragStartYRef.current = null;
+    activePointerIdRef.current = null;
+    dragOffsetRef.current = 0;
+    setDragOffset(0);
+    if (shouldClose) {
+      onOpenChange(false);
+    }
+  }, [closeDisabled, onOpenChange]);
+
+  const handlePanelTouchStart = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!canStartSwipeDismiss(event.target)) return;
+      dragStartYRef.current = event.touches[0]?.clientY ?? null;
+    },
+    [canStartSwipeDismiss],
+  );
+
+  const handlePanelTouchMove = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (dragStartYRef.current === null) return;
+      const currentY = event.touches[0]?.clientY;
+      if (currentY === undefined) return;
+      const deltaY = currentY - dragStartYRef.current;
+      const nextOffset = deltaY > 0 ? deltaY : 0;
+      dragOffsetRef.current = nextOffset;
+      setDragOffset(nextOffset);
+    },
+    [],
+  );
+
+  const handlePanelPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch") return;
+      if (event.button !== 0) return;
+      if (event.target instanceof HTMLElement && event.target.closest("button, a, [role='button']")) {
+        return;
+      }
+      if (!canStartSwipeDismiss(event.target)) return;
+      activePointerIdRef.current = event.pointerId ?? 1;
+      dragStartYRef.current = event.clientY;
+    },
+    [canStartSwipeDismiss],
+  );
+
+  const handlePanelPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch") return;
+      if (dragStartYRef.current === null) return;
+      const pointerId = event.pointerId ?? 1;
+      if (activePointerIdRef.current !== pointerId) return;
+      const deltaY = event.clientY - dragStartYRef.current;
+      if (deltaY > 6 && !panelRef.current?.hasPointerCapture?.(pointerId)) {
+        try {
+          panelRef.current?.setPointerCapture?.(pointerId);
+        } catch {
+          // Ignore synthetic pointer ids in unit tests
+        }
+      }
+      const nextOffset = deltaY > 0 ? deltaY : 0;
+      dragOffsetRef.current = nextOffset;
+      setDragOffset(nextOffset);
+    },
+    [],
+  );
+
+  // Prevent browser pull-to-refresh / native scroll hijacking while dragging the sheet down
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    const onNativeTouchMove = (event: globalThis.TouchEvent) => {
+      if (dragStartYRef.current === null) return;
+      const currentY = event.touches[0]?.clientY;
+      if (currentY === undefined) return;
+      if (currentY - dragStartYRef.current > 4 && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+    panel.addEventListener("touchmove", onNativeTouchMove, { passive: false });
+    return () => panel.removeEventListener("touchmove", onNativeTouchMove);
+  }, [open, mounted]);
+
+  const contextValue = useMemo<BottomSheetContextValue>(
+    () => ({
+      open,
+      onOpenChange,
+      closeDisabled,
+      titleId,
+      descriptionId,
+      onTitleMount,
+      onDescriptionMount,
+    }),
+    [open, onOpenChange, closeDisabled, titleId, descriptionId, onTitleMount, onDescriptionMount],
+  );
+
+  const hasCompoundSections = useMemo(() => {
+    return Children.toArray(activeChildren).some(
+      (child) =>
+        isValidElement(child) &&
+        (child.type === BottomSheetHeader ||
+          child.type === BottomSheetBody ||
+          child.type === BottomSheetFooter),
+    );
+  }, [activeChildren]);
+
+  if (!mounted || typeof document === "undefined") return null;
+
+  const hasShorthandHeader = activeTitle !== undefined || activeDescription !== undefined;
+
+  return createPortal(
+    <BottomSheetContext.Provider value={contextValue}>
+      <div
+        className={cn("fixed inset-0 z-50", !open && "pointer-events-none")}
+        aria-hidden={!open || undefined}
+      >
+        {/* Backdrop */}
+        <div
+          aria-hidden="true"
+          onClick={() => {
+            if (!closeDisabled) onOpenChange(false);
+          }}
+          className={cn(
+            "fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-300 motion-reduce:transition-none",
+            visible ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        />
+
+        {/* Sheet / Modal Panel */}
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleCount > 0 ? titleId : undefined}
+          aria-describedby={descriptionCount > 0 ? descriptionId : undefined}
+          aria-label={
+            titleCount === 0
+              ? ariaLabel ?? (typeof activeTitle === "string" ? activeTitle : "Bottom sheet")
+              : undefined
+          }
+          onClick={(event) => event.stopPropagation()}
+          onTouchStart={handlePanelTouchStart}
+          onTouchMove={handlePanelTouchMove}
+          onTouchEnd={finishSwipeDrag}
+          onTouchCancel={finishSwipeDrag}
+          onPointerDown={handlePanelPointerDown}
+          onPointerMove={handlePanelPointerMove}
+          onPointerUp={finishSwipeDrag}
+          onPointerCancel={finishSwipeDrag}
+          style={dragOffset > 0 ? { translate: \`0 \${dragOffset}px\` } : undefined}
+          className={cn(
+            "fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full flex-col overflow-hidden overscroll-contain rounded-t-2xl",
+            "border-t border-slate-200 bg-white text-slate-900 shadow-2xl shadow-black/20",
+            "dark:border-[#1f2937] dark:bg-[#161b22] dark:text-white",
+            "pb-[max(1rem,env(safe-area-inset-bottom))]",
+            dragOffset > 0
+              ? "transition-none"
+              : "transition-all duration-300 ease-out motion-reduce:transition-none",
+            SIZE_MAX_HEIGHT_CLASSES[size],
+            desktopCentered
+              ? [
+                  "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2",
+                  "sm:rounded-2xl sm:border sm:pb-4",
+                  DESKTOP_CENTERED_SIZE_CLASSES[size],
+                ]
+              : DESKTOP_DOCKED_SIZE_CLASSES[size],
+            desktopCentered
+              ? visible
+                ? dragOffset > 0
+                  ? "opacity-100 sm:-translate-y-1/2 sm:scale-100"
+                  : "translate-y-0 opacity-100 sm:-translate-y-1/2 sm:scale-100"
+                : "pointer-events-none translate-y-full opacity-100 sm:-translate-y-[46%] sm:scale-95 sm:opacity-0"
+              : visible
+                ? dragOffset > 0
+                  ? undefined
+                  : "translate-y-0"
+                : "pointer-events-none translate-y-full",
+            className,
+          )}
+        >
+          {/* Mobile Drag Handle */}
+          {showHandle && (
+            <div
+              className={cn(
+                "shrink-0 touch-none pt-3 pb-1.5 cursor-grab active:cursor-grabbing",
+                desktopCentered && "sm:hidden",
+              )}
+              aria-hidden="true"
+            >
+              <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+            </div>
+          )}
+
+          {/* Close Button */}
+          {showCloseButton && (
+            <button
+              type="button"
+              disabled={closeDisabled}
+              onClick={() => {
+                if (!closeDisabled) onOpenChange(false);
+              }}
+              aria-label="Close"
+              className={cn(
+                "absolute right-4 top-3.5 z-10 rounded-lg p-1.5 text-slate-400 transition-colors",
+                "hover:bg-slate-100 hover:text-slate-600",
+                "dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                "disabled:cursor-not-allowed disabled:opacity-50",
+              )}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M12 4L4 12M4 4l8 8"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          )}
+
+          {/* Shorthand Header */}
+          {hasShorthandHeader && (
+            <BottomSheetHeader className={cn(!showHandle && "pt-5", desktopCentered && "sm:pt-5")}>
+              {activeTitle !== undefined && <BottomSheetTitle>{activeTitle}</BottomSheetTitle>}
+              {activeDescription !== undefined && (
+                <BottomSheetDescription>{activeDescription}</BottomSheetDescription>
+              )}
+            </BottomSheetHeader>
+          )}
+
+          {/* Content */}
+          {hasCompoundSections ? (
+            activeChildren
+          ) : (
+            <BottomSheetBody
+              className={cn(
+                !hasShorthandHeader && showCloseButton && "pt-8",
+              )}
+            >
+              {activeChildren}
+            </BottomSheetBody>
+          )}
+
+          {/* Shorthand Footer */}
+          {activeFooter !== undefined && <BottomSheetFooter>{activeFooter}</BottomSheetFooter>}
+        </div>
+      </div>
+    </BottomSheetContext.Provider>,
+    document.body,
+  );
+}
+
+BottomSheet.Header = BottomSheetHeader;
+BottomSheet.Title = BottomSheetTitle;
+BottomSheet.Description = BottomSheetDescription;
+BottomSheet.Body = BottomSheetBody;
+BottomSheet.Footer = BottomSheetFooter;
+BottomSheet.Close = BottomSheetClose;`,
   "Breadcrumb": `import type { AnchorHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -711,6 +2041,7 @@ Breadcrumb.Separator = function BreadcrumbSeparator({ className, children = <spa
 }`,
   "Button": `import {
   cloneElement,
+  forwardRef,
   isValidElement,
   type ButtonHTMLAttributes,
   type ReactElement,
@@ -718,8 +2049,24 @@ Breadcrumb.Separator = function BreadcrumbSeparator({ className, children = <spa
 } from "react";
 import { cn } from "@/lib/utils";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "destructive" | "outline";
-export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "ghost"
+  | "destructive"
+  | "outline"
+  | "success"
+  | "link";
+
+export type ButtonSize =
+  | "xs"
+  | "sm"
+  | "md"
+  | "lg"
+  | "icon-xs"
+  | "icon-sm"
+  | "icon"
+  | "icon-lg";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -740,62 +2087,96 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
     "bg-red-600 text-white hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-600 focus-visible:ring-red-500/40",
   outline:
     "border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800/50 focus-visible:ring-slate-400/40",
+  success:
+    "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 focus-visible:ring-emerald-500/40",
+  link:
+    "text-primary underline-offset-4 hover:underline focus-visible:ring-primary/40",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
+  xs: "text-xs px-2.5 py-1 h-6 gap-1",
   sm: "text-xs px-3 py-1.5 h-7 gap-1.5",
   md: "text-sm px-4 py-2 h-9 gap-2",
   lg: "text-base px-6 py-2.5 h-11 gap-2",
+  "icon-xs": "h-6 w-6 p-0 [&_svg]:size-3.5",
+  "icon-sm": "h-7 w-7 p-0 [&_svg]:size-4",
+  icon: "h-9 w-9 p-0 [&_svg]:size-4",
+  "icon-lg": "h-11 w-11 p-0 [&_svg]:size-5",
 };
 
 function Spinner() {
   return (
-    <svg className="w-4 h-4 animate-spin shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+    <svg
+      className="w-4 h-4 animate-spin shrink-0"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+      />
     </svg>
   );
 }
 
-export function Button({
-  variant = "primary",
-  size = "md",
-  isLoading = false,
-  asChild = false,
-  disabled,
-  children,
-  className,
-  ...props
-}: ButtonProps) {
-  const buttonClassName = cn(
-    "inline-flex items-center justify-center font-semibold rounded-lg transition-all",
-    "focus-visible:outline-hidden focus-visible:ring-2",
-    "disabled:opacity-50 disabled:cursor-not-allowed",
-    VARIANT_CLASSES[variant],
-    SIZE_CLASSES[size],
-    className,
-  );
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
+  function ButtonRoot(
+    {
+      variant = "primary",
+      size = "md",
+      isLoading = false,
+      asChild = false,
+      disabled,
+      children,
+      className,
+      ...props
+    },
+    ref,
+  ) {
+    const buttonClassName = cn(
+      "inline-flex items-center justify-center font-semibold rounded-lg transition-all",
+      "[&_svg]:pointer-events-none [&_svg]:shrink-0",
+      "focus-visible:outline-hidden focus-visible:ring-2",
+      "disabled:opacity-50 disabled:cursor-not-allowed",
+      variant !== "link" && "active:translate-y-px disabled:active:translate-y-0",
+      VARIANT_CLASSES[variant],
+      SIZE_CLASSES[size],
+      className,
+    );
 
-  if (asChild && isValidElement(children)) {
-    const child = children as ReactElement<{ className?: string }>;
+    if (asChild && isValidElement(children)) {
+      const child = children as ReactElement<{ className?: string }>;
 
-    return cloneElement(child, {
-      ...props,
-      className: cn(buttonClassName, child.props.className),
-    });
-  }
+      return cloneElement(child, {
+        ...props,
+        className: cn(buttonClassName, child.props.className),
+      });
+    }
 
-  return (
-    <button
-      {...props}
-      disabled={disabled || isLoading}
-      className={buttonClassName}
-    >
-      {isLoading && <Spinner />}
-      {children}
-    </button>
-  );
-}`,
+    return (
+      <button
+        ref={ref}
+        {...props}
+        disabled={disabled || isLoading}
+        className={buttonClassName}
+      >
+        {isLoading && <Spinner />}
+        {children}
+      </button>
+    );
+  },
+);`,
   "ButtonGroup": `import {
   Children,
   cloneElement,
@@ -908,12 +2289,15 @@ import {
   useRef,
   useState,
   type HTMLAttributes,
+  type KeyboardEvent,
 } from "react";
 import { cn } from "@/lib/utils";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type CalendarMode = "single" | "range" | "multiple";
+export type CalendarCaptionLayout = "buttons" | "label";
+export type CalendarWeekStartsOn = 0 | 1;
 
 export interface DateRange {
   from: Date;
@@ -922,7 +2306,7 @@ export interface DateRange {
 
 export type CalendarSelected = Date | DateRange | Date[];
 
-type DisabledDate = Date | ((date: Date) => boolean);
+export type DisabledDate = Date | ((date: Date) => boolean);
 
 export interface CalendarProps
   extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect"> {
@@ -931,16 +2315,22 @@ export interface CalendarProps
   defaultSelected?: CalendarSelected;
   onSelect?: (date: CalendarSelected) => void;
   defaultMonth?: Date;
+  month?: Date;
+  onMonthChange?: (month: Date) => void;
   disabled?: DisabledDate | DisabledDate[];
   fromDate?: Date;
   toDate?: Date;
+  fromYear?: number;
+  toYear?: number;
+  captionLayout?: CalendarCaptionLayout;
+  weekStartsOn?: CalendarWeekStartsOn;
   showOutsideDays?: boolean;
 }
 
 // ─── Date Utilities ───────────────────────────────────────────────────────────
 
 function normalizeDate(d: Date): Date {
-  const result = new Date(d);
+  const result = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   result.setHours(0, 0, 0, 0);
   return result;
 }
@@ -961,12 +2351,6 @@ function isAfter(a: Date, b: Date): boolean {
   return isBefore(b, a);
 }
 
-function addMonths(date: Date, months: number): Date {
-  const result = new Date(date);
-  result.setMonth(result.getMonth() + months);
-  return normalizeDate(result);
-}
-
 function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
@@ -975,7 +2359,37 @@ function endOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0);
 }
 
-// ─── Grid Types ───────────────────────────────────────────────────────────────
+function addMonthsClamped(date: Date, months: number): Date {
+  const targetMonthStart = new Date(date.getFullYear(), date.getMonth() + months, 1);
+  const maxDay = endOfMonth(targetMonthStart).getDate();
+  const clampedDay = Math.min(date.getDate(), maxDay);
+  return new Date(
+    targetMonthStart.getFullYear(),
+    targetMonthStart.getMonth(),
+    clampedDay,
+  );
+}
+
+function extractAnchorDate(selected?: CalendarSelected): Date | undefined {
+  if (!selected) return undefined;
+  if (selected instanceof Date && !Number.isNaN(selected.getTime())) {
+    return normalizeDate(selected);
+  }
+  if (Array.isArray(selected)) {
+    const first = selected[0];
+    return first instanceof Date && !Number.isNaN(first.getTime())
+      ? normalizeDate(first)
+      : undefined;
+  }
+  if (typeof selected === "object" && "from" in selected) {
+    return selected.from instanceof Date && !Number.isNaN(selected.from.getTime())
+      ? normalizeDate(selected.from)
+      : undefined;
+  }
+  return undefined;
+}
+
+// ─── Grid Types & Constants ───────────────────────────────────────────────────
 
 interface CalendarDay {
   date: Date;
@@ -990,8 +2404,10 @@ interface CalendarDay {
 }
 
 type RangeState = "none" | "start" | "end";
+type PickerView = "days" | "months" | "years";
 
-const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
+const WEEKDAYS_SUNDAY = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
+const WEEKDAYS_MONDAY = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] as const;
 
 const MONTH_NAMES = [
   "January",
@@ -1008,6 +2424,21 @@ const MONTH_NAMES = [
   "December",
 ] as const;
 
+const SHORT_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 // ─── Grid Builder ─────────────────────────────────────────────────────────────
 
 function buildCalendarGrid(
@@ -1018,28 +2449,29 @@ function buildCalendarGrid(
   fromDate: Date | undefined,
   toDate: Date | undefined,
   showOutsideDays: boolean,
+  weekStartsOn: CalendarWeekStartsOn,
 ): CalendarDay[] {
   const today = normalizeDate(new Date());
   const first = startOfMonth(viewMonth);
-  const startDow = first.getDay();
+  const startDow =
+    weekStartsOn === 1 ? (first.getDay() + 6) % 7 : first.getDay();
 
   const gridStart = new Date(first);
   gridStart.setDate(gridStart.getDate() - startDow);
 
   const days: CalendarDay[] = [];
-  const totalCells = 42; // 6 rows × 7 cols for consistent height
+  const totalCells = 42;
 
   for (let i = 0; i < totalCells; i++) {
     const date = new Date(gridStart);
     date.setDate(date.getDate() + i);
     const normalized = normalizeDate(date);
     const isCurrentMonth =
-      date.getMonth() === viewMonth.getMonth() &&
-      date.getFullYear() === viewMonth.getFullYear();
+      normalized.getMonth() === viewMonth.getMonth() &&
+      normalized.getFullYear() === viewMonth.getFullYear();
 
     if (!showOutsideDays && !isCurrentMonth) continue;
 
-    // Selection state
     let isSelected = false;
     let isInRange = false;
     let isRangeStart = false;
@@ -1054,9 +2486,8 @@ function buildCalendarGrid(
       typeof selected === "object" &&
       "from" in selected
     ) {
-      const range = selected;
-      const from = normalizeDate(range.from);
-      const to = range.to ? normalizeDate(range.to) : undefined;
+      const from = normalizeDate(selected.from);
+      const to = selected.to ? normalizeDate(selected.to) : undefined;
       isRangeStart = isSameDay(normalized, from);
       isRangeEnd = to !== undefined && isSameDay(normalized, to);
       isSelected = isRangeStart || isRangeEnd;
@@ -1067,7 +2498,6 @@ function buildCalendarGrid(
       isSelected = selected.some((d) => isSameDay(normalized, d));
     }
 
-    // Disabled state
     let isDisabled = false;
     if (fromDate && isBefore(normalized, fromDate)) isDisabled = true;
     if (toDate && isAfter(normalized, toDate)) isDisabled = true;
@@ -1125,91 +2555,23 @@ function handleRangeClick(
   current: CalendarSelected | undefined,
   rangeState: RangeState,
 ): { next: DateRange; newState: RangeState } {
-  if (rangeState === "none" || rangeState === "end") {
+  const hasIncompleteRange =
+    current !== undefined &&
+    current !== null &&
+    typeof current === "object" &&
+    "from" in current &&
+    current.to === undefined;
+
+  if (rangeState === "none" || rangeState === "end" || !hasIncompleteRange) {
     return { next: { from: date }, newState: "start" };
   }
-  // Completing the range
-  const range = current as DateRange;
-  const from = normalizeDate(range.from);
+
+  const from = normalizeDate(current.from);
   const to = normalizeDate(date);
   if (isBefore(to, from)) {
     return { next: { from: to, to: from }, newState: "end" };
   }
   return { next: { from, to }, newState: "end" };
-}
-
-// ─── Keyboard Navigation ──────────────────────────────────────────────────────
-
-function moveFocus(
-  e: React.KeyboardEvent,
-  focusedDate: Date,
-  viewMonth: Date,
-  setFocusedDate: (d: Date) => void,
-  setViewMonth: (d: Date) => void,
-  handleSelectDay: (day: CalendarDay) => void,
-  days: CalendarDay[],
-): void {
-  let nextDate = new Date(focusedDate);
-  let handled = true;
-
-  switch (e.key) {
-    case "ArrowRight":
-      nextDate.setDate(nextDate.getDate() + 1);
-      break;
-    case "ArrowLeft":
-      nextDate.setDate(nextDate.getDate() - 1);
-      break;
-    case "ArrowDown":
-      nextDate.setDate(nextDate.getDate() + 7);
-      break;
-    case "ArrowUp":
-      nextDate.setDate(nextDate.getDate() - 7);
-      break;
-    case "PageDown":
-      nextDate = addMonths(nextDate, 1);
-      setViewMonth(addMonths(viewMonth, 1));
-      break;
-    case "PageUp":
-      nextDate = addMonths(nextDate, -1);
-      setViewMonth(addMonths(viewMonth, -1));
-      break;
-    case "Home":
-      nextDate = startOfMonth(viewMonth);
-      break;
-    case "End":
-      nextDate = endOfMonth(viewMonth);
-      break;
-    case "Enter":
-    case " ": {
-      e.preventDefault();
-      const day = days.find((d) => isSameDay(d.date, focusedDate));
-      if (day && !day.isDisabled) handleSelectDay(day);
-      return;
-    }
-    default:
-      handled = false;
-  }
-
-  if (!handled) return;
-  e.preventDefault();
-
-  nextDate = normalizeDate(nextDate);
-  setFocusedDate(nextDate);
-
-  // If focus moved outside the current view month, update the view
-  if (
-    nextDate.getMonth() !== viewMonth.getMonth() ||
-    nextDate.getFullYear() !== viewMonth.getFullYear()
-  ) {
-    setViewMonth(startOfMonth(nextDate));
-  }
-
-  // Focus the new day cell
-  const key = \`\${nextDate.getFullYear()}-\${nextDate.getMonth()}-\${nextDate.getDate()}\`;
-  const el = document.querySelector<HTMLElement>(
-    \`[data-calendar-day="\${key}"]\`,
-  );
-  el?.focus();
 }
 
 // ─── Calendar Component ───────────────────────────────────────────────────────
@@ -1222,28 +2584,60 @@ export const Calendar = forwardRef<HTMLDivElement, CalendarProps>(
       defaultSelected,
       onSelect,
       defaultMonth,
+      month: controlledMonth,
+      onMonthChange,
       disabled,
       fromDate,
       toDate,
+      fromYear,
+      toYear,
+      captionLayout = "buttons",
+      weekStartsOn = 0,
       showOutsideDays = true,
       className,
       ...props
     },
     ref,
   ) {
-    const [viewMonth, setViewMonth] = useState<Date>(
-      () => (defaultMonth ? normalizeDate(defaultMonth) : normalizeDate(new Date())),
+    const gridRef = useRef<HTMLDivElement>(null);
+    const activeYearRef = useRef<HTMLButtonElement>(null);
+
+    const initialBaseDate =
+      controlledMonth ??
+      defaultMonth ??
+      extractAnchorDate(controlledSelected ?? defaultSelected) ??
+      new Date();
+
+    const [internalViewMonth, setInternalViewMonth] = useState<Date>(() =>
+      startOfMonth(initialBaseDate),
     );
     const [internalSelected, setInternalSelected] = useState<
       CalendarSelected | undefined
     >(defaultSelected);
-    const [focusedDate, setFocusedDate] = useState<Date>(
-      () => (defaultMonth ? normalizeDate(defaultMonth) : normalizeDate(new Date())),
+    const [focusedDate, setFocusedDate] = useState<Date>(() =>
+      normalizeDate(initialBaseDate),
     );
     const [rangeState, setRangeState] = useState<RangeState>("none");
+    const [pickerView, setPickerView] = useState<PickerView>("days");
 
     const isControlled = controlledSelected !== undefined;
     const currentSelected = isControlled ? controlledSelected : internalSelected;
+
+    const isMonthControlled = controlledMonth !== undefined;
+    const viewMonth = isMonthControlled
+      ? startOfMonth(controlledMonth)
+      : internalViewMonth;
+
+    const updateViewMonth = useCallback(
+      (nextMonth: Date) => {
+        const normalizedMonth = startOfMonth(nextMonth);
+        if (!isMonthControlled) {
+          setInternalViewMonth(normalizedMonth);
+        }
+        onMonthChange?.(normalizedMonth);
+      },
+      [isMonthControlled, onMonthChange],
+    );
 
     const disabledDates: DisabledDate[] = useMemo(() => {
       if (!disabled) return [];
@@ -1260,9 +2654,32 @@ export const Calendar = forwardRef<HTMLDivElement, CalendarProps>(
           fromDate,
           toDate,
           showOutsideDays,
+          weekStartsOn,
         ),
-      [viewMonth, mode, currentSelected, disabledDates, fromDate, toDate, showOutsideDays],
+      [
+        viewMonth,
+        mode,
+        currentSelected,
+        disabledDates,
+        fromDate,
+        toDate,
+        showOutsideDays,
+        weekStartsOn,
+      ],
     );
+
+    const yearList = useMemo(() => {
+      const currentYear = new Date().getFullYear();
+      const startYr = fromYear ?? currentYear - 100;
+      const endYr = toYear ?? currentYear + 20;
+      const minYr = Math.min(startYr, endYr, viewMonth.getFullYear());
+      const maxYr = Math.max(startYr, endYr, viewMonth.getFullYear());
+      const list: number[] = [];
+      for (let yr = minYr; yr <= maxYr; yr++) {
+        list.push(yr);
+      }
+      return list;
+    }, [fromYear, toYear, viewMonth]);
 
     // Sync focused date when selected changes externally
     const prevSelectedRef = useRef(currentSelected);
@@ -1271,16 +2688,37 @@ export const Calendar = forwardRef<HTMLDivElement, CalendarProps>(
       prevSelectedRef.current = currentSelected;
       if (mode === "single" && currentSelected instanceof Date) {
         setFocusedDate(normalizeDate(currentSelected));
+      } else if (currentSelected === undefined) {
+        setRangeState("none");
       }
     }, [currentSelected, mode]);
 
+    // Auto-scroll active year into view when year picker opens
+    useEffect(() => {
+      if (pickerView === "years") {
+        activeYearRef.current?.scrollIntoView?.({ block: "center" });
+      }
+    }, [pickerView]);
+
     const goToPreviousMonth = useCallback(() => {
-      setViewMonth((prev) => addMonths(prev, -1));
-    }, []);
+      if (pickerView === "months") {
+        updateViewMonth(new Date(viewMonth.getFullYear() - 1, viewMonth.getMonth(), 1));
+      } else if (pickerView === "years") {
+        updateViewMonth(new Date(viewMonth.getFullYear() - 12, viewMonth.getMonth(), 1));
+      } else {
+        updateViewMonth(addMonthsClamped(viewMonth, -1));
+      }
+    }, [pickerView, updateViewMonth, viewMonth]);
 
     const goToNextMonth = useCallback(() => {
-      setViewMonth((prev) => addMonths(prev, 1));
-    }, []);
+      if (pickerView === "months") {
+        updateViewMonth(new Date(viewMonth.getFullYear() + 1, viewMonth.getMonth(), 1));
+      } else if (pickerView === "years") {
+        updateViewMonth(new Date(viewMonth.getFullYear() + 12, viewMonth.getMonth(), 1));
+      } else {
+        updateViewMonth(addMonthsClamped(viewMonth, 1));
+      }
+    }, [pickerView, updateViewMonth, viewMonth]);
 
     const handleDayClick = useCallback(
       (day: CalendarDay) => {
@@ -1305,21 +2743,101 @@ export const Calendar = forwardRef<HTMLDivElement, CalendarProps>(
     );
 
     const handleKeyDown = useCallback(
-      (e: React.KeyboardEvent) => {
-        moveFocus(
-          e,
-          focusedDate,
-          viewMonth,
-          setFocusedDate,
-          setViewMonth,
-          handleDayClick,
-          days,
-        );
+      (event: KeyboardEvent<HTMLDivElement>) => {
+        let nextDate = new Date(focusedDate);
+        let handled = true;
+
+        switch (event.key) {
+          case "ArrowRight":
+            nextDate.setDate(nextDate.getDate() + 1);
+            break;
+          case "ArrowLeft":
+            nextDate.setDate(nextDate.getDate() - 1);
+            break;
+          case "ArrowDown":
+            nextDate.setDate(nextDate.getDate() + 7);
+            break;
+          case "ArrowUp":
+            nextDate.setDate(nextDate.getDate() - 7);
+            break;
+          case "PageDown":
+            nextDate = addMonthsClamped(nextDate, 1);
+            updateViewMonth(addMonthsClamped(viewMonth, 1));
+            break;
+          case "PageUp":
+            nextDate = addMonthsClamped(nextDate, -1);
+            updateViewMonth(addMonthsClamped(viewMonth, -1));
+            break;
+          case "Home":
+            nextDate = startOfMonth(viewMonth);
+            break;
+          case "End":
+            nextDate = endOfMonth(viewMonth);
+            break;
+          case "Enter":
+          case " ": {
+            event.preventDefault();
+            const day = days.find((d) => isSameDay(d.date, focusedDate));
+            if (day && !day.isDisabled) handleDayClick(day);
+            return;
+          }
+          default:
+            handled = false;
+        }
+
+        if (!handled) return;
+        event.preventDefault();
+
+        nextDate = normalizeDate(nextDate);
+        setFocusedDate(nextDate);
+
+        if (
+          nextDate.getMonth() !== viewMonth.getMonth() ||
+          nextDate.getFullYear() !== viewMonth.getFullYear()
+        ) {
+          updateViewMonth(startOfMonth(nextDate));
+        }
+
+        const key = \`\${nextDate.getFullYear()}-\${nextDate.getMonth()}-\${nextDate.getDate()}\`;
+        const selector = \`[data-calendar-day="\${key}"]\`;
+        const immediate = gridRef.current?.querySelector<HTMLElement>(selector);
+        if (immediate) {
+          immediate.focus();
+        } else {
+          requestAnimationFrame(() => {
+            gridRef.current?.querySelector<HTMLElement>(selector)?.focus();
+          });
+        }
       },
-      [focusedDate, viewMonth, handleDayClick, days],
+      [focusedDate, viewMonth, updateViewMonth, days, handleDayClick],
     );
 
-    const monthLabel = \`\${MONTH_NAMES[viewMonth.getMonth()]} \${viewMonth.getFullYear()}\`;
+    const isMonthDisabled = useCallback(
+      (monthIdx: number) => {
+        const year = viewMonth.getFullYear();
+        const monthStart = new Date(year, monthIdx, 1);
+        const monthEnd = endOfMonth(monthStart);
+        if (fromDate && isBefore(monthEnd, fromDate)) return true;
+        if (toDate && isAfter(monthStart, toDate)) return true;
+        return false;
+      },
+      [viewMonth, fromDate, toDate],
+    );
+
+    const isYearDisabled = useCallback(
+      (year: number) => {
+        if (fromDate && year < fromDate.getFullYear()) return true;
+        if (toDate && year > toDate.getFullYear()) return true;
+        return false;
+      },
+      [fromDate, toDate],
+    );
+
+    const activeMonthName = MONTH_NAMES[viewMonth.getMonth()] ?? "January";
+    const activeYear = viewMonth.getFullYear();
+    const monthLabel = \`\${activeMonthName} \${activeYear}\`;
+    const weekdays = weekStartsOn === 1 ? WEEKDAYS_MONDAY : WEEKDAYS_SUNDAY;
+    const today = normalizeDate(new Date());
 
     return (
       <div
@@ -1331,163 +2849,478 @@ export const Calendar = forwardRef<HTMLDivElement, CalendarProps>(
         )}
         {...props}
       >
-        {/* Header: Month/Year + Navigation */}
-        <div className="mb-4 flex items-center justify-between">
+        {/* Header: Previous + Month/Year Caption + Next */}
+        <div className="mb-3 flex items-center justify-between gap-1">
           <button
             type="button"
             onClick={goToPreviousMonth}
-            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1f2937]"
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors",
+              "hover:bg-slate-100 hover:text-slate-900",
+              "dark:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-white",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            )}
             aria-label="Previous month"
           >
-            <span className="material-symbols-outlined text-[20px]">
-              chevron_left
-            </span>
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M10 12L6 8L10 4"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
-          <span className="text-sm font-semibold text-slate-900 dark:text-white">
-            {monthLabel}
-          </span>
+
+          {captionLayout === "label" ? (
+            <span className="text-sm font-semibold text-slate-900 dark:text-white">
+              {monthLabel}
+            </span>
+          ) : (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-expanded={pickerView === "months"}
+                onClick={() =>
+                  setPickerView((prev) => (prev === "months" ? "days" : "months"))
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-semibold text-slate-900 transition-colors",
+                  "hover:bg-slate-100 dark:text-white dark:hover:bg-[#1f2937]",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                  pickerView === "months" && "bg-slate-100 dark:bg-[#1f2937]",
+                )}
+              >
+                <span>{activeMonthName}</span>
+                <svg
+                  className={cn(
+                    "h-3.5 w-3.5 text-slate-400 transition-transform duration-150",
+                    pickerView === "months" && "rotate-180 text-primary",
+                  )}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.5 6.5L8 10L11.5 6.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={pickerView === "years"}
+                onClick={() =>
+                  setPickerView((prev) => (prev === "years" ? "days" : "years"))
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm font-semibold text-slate-900 transition-colors",
+                  "hover:bg-slate-100 dark:text-white dark:hover:bg-[#1f2937]",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                  pickerView === "years" && "bg-slate-100 dark:bg-[#1f2937]",
+                )}
+              >
+                <span>{activeYear}</span>
+                <svg
+                  className={cn(
+                    "h-3.5 w-3.5 text-slate-400 transition-transform duration-150",
+                    pickerView === "years" && "rotate-180 text-primary",
+                  )}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.5 6.5L8 10L11.5 6.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={goToNextMonth}
-            className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1f2937]"
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors",
+              "hover:bg-slate-100 hover:text-slate-900",
+              "dark:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-white",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            )}
             aria-label="Next month"
           >
-            <span className="material-symbols-outlined text-[20px]">
-              chevron_right
-            </span>
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M6 12L10 8L6 4"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
         </div>
 
-        {/* Weekday Headers */}
-        <div className="mb-2 grid grid-cols-7">
-          {WEEKDAYS.map((day) => (
-            <div
-              key={day}
-              className="flex h-8 items-center justify-center text-xs font-medium text-slate-500 dark:text-slate-400"
-            >
-              {day}
-            </div>
-          ))}
-        </div>
+        {/* View 1: Month Grid (3x4) */}
+        {pickerView === "months" && (
+          <div
+            role="listbox"
+            aria-label="Select month"
+            className="grid grid-cols-3 gap-1.5 py-1"
+          >
+            {SHORT_MONTH_NAMES.map((shortName, idx) => {
+              const fullName = MONTH_NAMES[idx] ?? shortName;
+              const isSelectedMonth = idx === viewMonth.getMonth();
+              const isCurrentCalendarMonth =
+                idx === today.getMonth() && activeYear === today.getFullYear();
+              const disabledMonth = isMonthDisabled(idx);
 
-        {/* Day Grid */}
-        <div
-          role="grid"
-          className="grid grid-cols-7"
-          onKeyDown={handleKeyDown}
-        >
-          {days.map((day) => (
-            <button
-              key={day.date.toISOString()}
-              type="button"
-              role="gridcell"
-              data-calendar-day={\`\${day.date.getFullYear()}-\${day.date.getMonth()}-\${day.date.getDate()}\`}
-              tabIndex={isSameDay(day.date, focusedDate) ? 0 : -1}
-              disabled={day.isDisabled}
-              onClick={() => handleDayClick(day)}
-              aria-selected={day.isSelected || day.isInRange || undefined}
-              className={cn(
-                "relative flex h-9 w-full items-center justify-center rounded-lg text-sm font-medium transition-colors",
-                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
-                // Outside days
-                !day.isCurrentMonth &&
-                  !day.isSelected &&
-                  "text-slate-300 dark:text-slate-600",
-                // Normal days
-                day.isCurrentMonth &&
-                  !day.isSelected &&
-                  !day.isInRange &&
-                  !day.isDisabled &&
-                  "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1f2937]",
-                // Today
-                day.isToday &&
-                  !day.isSelected &&
-                  "font-bold text-primary",
-                // Selected (single / range endpoints)
-                day.isSelected &&
-                  "bg-primary text-white hover:bg-primary/90",
-                // Range in-between
-                day.isInRange &&
-                  !day.isSelected &&
-                  "bg-primary/10 dark:bg-primary/20",
-                // Disabled
-                day.isDisabled &&
-                  "cursor-not-allowed text-slate-300 opacity-50 dark:text-slate-600",
-              )}
+              return (
+                <button
+                  key={shortName}
+                  type="button"
+                  role="option"
+                  aria-label={fullName}
+                  aria-selected={isSelectedMonth}
+                  disabled={disabledMonth}
+                  onClick={() => {
+                    updateViewMonth(new Date(activeYear, idx, 1));
+                    setFocusedDate(new Date(activeYear, idx, 1));
+                    setPickerView("days");
+                  }}
+                  className={cn(
+                    "flex h-10 items-center justify-center rounded-lg text-sm font-medium transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    !isSelectedMonth &&
+                      !disabledMonth &&
+                      "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                    isCurrentCalendarMonth &&
+                      !isSelectedMonth &&
+                      "font-bold text-primary",
+                    isSelectedMonth &&
+                      "bg-primary font-semibold text-white hover:bg-primary/90",
+                    disabledMonth &&
+                      "cursor-not-allowed text-slate-300 opacity-50 dark:text-slate-600",
+                  )}
+                >
+                  {shortName}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* View 2: Scrollable Year Grid */}
+        {pickerView === "years" && (
+          <div
+            role="listbox"
+            aria-label="Select year"
+            className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto py-1 pr-1"
+          >
+            {yearList.map((yr) => {
+              const isSelectedYear = yr === activeYear;
+              const isCurrentCalendarYear = yr === today.getFullYear();
+              const disabledYear = isYearDisabled(yr);
+
+              return (
+                <button
+                  key={yr}
+                  ref={isSelectedYear ? activeYearRef : undefined}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelectedYear}
+                  disabled={disabledYear}
+                  onClick={() => {
+                    updateViewMonth(new Date(yr, viewMonth.getMonth(), 1));
+                    setFocusedDate(new Date(yr, viewMonth.getMonth(), 1));
+                    setPickerView("days");
+                  }}
+                  className={cn(
+                    "flex h-9 items-center justify-center rounded-lg text-sm font-medium transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    !isSelectedYear &&
+                      !disabledYear &&
+                      "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                    isCurrentCalendarYear &&
+                      !isSelectedYear &&
+                      "font-bold text-primary",
+                    isSelectedYear &&
+                      "bg-primary font-semibold text-white hover:bg-primary/90",
+                    disabledYear &&
+                      "cursor-not-allowed text-slate-300 opacity-50 dark:text-slate-600",
+                  )}
+                >
+                  {yr}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* View 3: Weekday Headers + Day Grid */}
+        {pickerView === "days" && (
+          <>
+            <div className="mb-2 grid grid-cols-7">
+              {weekdays.map((day) => (
+                <div
+                  key={day}
+                  className="flex h-8 items-center justify-center text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
+                  {day}
+                </div>
+              ))}
+            </div>
+
+            <div
+              ref={gridRef}
+              role="grid"
+              aria-label={monthLabel}
+              className="grid grid-cols-7"
+              onKeyDown={handleKeyDown}
             >
-              {day.dayOfMonth}
-              {day.isToday && !day.isSelected && (
-                <span className="absolute bottom-1 left-1/2 h-0.5 w-1 -translate-x-1/2 rounded-full bg-primary" />
-              )}
-            </button>
-          ))}
-        </div>
+              {days.map((day) => (
+                <button
+                  key={day.date.toISOString()}
+                  type="button"
+                  role="gridcell"
+                  data-calendar-day={\`\${day.date.getFullYear()}-\${day.date.getMonth()}-\${day.date.getDate()}\`}
+                  tabIndex={isSameDay(day.date, focusedDate) ? 0 : -1}
+                  disabled={day.isDisabled}
+                  onClick={() => handleDayClick(day)}
+                  aria-selected={day.isSelected || day.isInRange || undefined}
+                  aria-current={day.isToday ? "date" : undefined}
+                  className={cn(
+                    "relative flex h-9 w-full items-center justify-center rounded-lg text-sm font-medium transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    !day.isCurrentMonth &&
+                      !day.isSelected &&
+                      "text-slate-300 dark:text-slate-600",
+                    day.isCurrentMonth &&
+                      !day.isSelected &&
+                      !day.isInRange &&
+                      !day.isDisabled &&
+                      "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                    day.isToday &&
+                      !day.isSelected &&
+                      "font-bold text-primary",
+                    day.isSelected &&
+                      "bg-primary text-white hover:bg-primary/90",
+                    day.isInRange &&
+                      !day.isSelected &&
+                      "bg-primary/10 dark:bg-primary/20",
+                    day.isDisabled &&
+                      "cursor-not-allowed text-slate-300 opacity-50 dark:text-slate-600",
+                  )}
+                >
+                  {day.dayOfMonth}
+                  {day.isToday && !day.isSelected && (
+                    <span className="absolute bottom-1 left-1/2 h-0.5 w-1 -translate-x-1/2 rounded-full bg-primary" />
+                  )}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     );
   },
 );`,
-  "Card": `import type { HTMLAttributes } from "react";
+  "Card": `"use client";
+
+import {
+  createContext,
+  useContext,
+  type HTMLAttributes,
+  type KeyboardEvent,
+} from "react";
 import { cn } from "@/lib/utils";
 
-export type CardVariant = "default" | "elevated" | "flat";
+export type CardVariant =
+  | "default"
+  | "elevated"
+  | "flat"
+  | "interactive"
+  | "glass";
+export type CardSize = "sm" | "md" | "lg";
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   variant?: CardVariant;
+  size?: CardSize;
 }
+
+const CardSizeContext = createContext<CardSize>("md");
 
 const CARD_VARIANT_CLASSES: Record<CardVariant, string> = {
-  default: "bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937]",
-  elevated: "bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937] shadow-lg shadow-slate-200/60 dark:shadow-black/30",
+  default:
+    "bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937]",
+  elevated:
+    "bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937] shadow-lg shadow-slate-200/60 dark:shadow-black/30",
   flat: "bg-slate-50 dark:bg-[#0d1117] border border-transparent",
+  interactive:
+    "bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#1f2937] cursor-pointer transition-all duration-150 hover:-translate-y-0.5 hover:border-primary/40 dark:hover:border-primary/50 hover:shadow-md hover:shadow-slate-200/60 dark:hover:shadow-black/30 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+  glass:
+    "bg-white/80 dark:bg-[#161b22]/80 backdrop-blur-md border border-slate-200/80 dark:border-[#1f2937]/80",
 };
 
-export function Card({ variant = "default", className, children, ...props }: CardProps) {
+const CARD_SIZE_CLASSES: Record<
+  CardSize,
+  { header: string; content: string; footer: string }
+> = {
+  sm: {
+    header: "p-4 pb-2.5",
+    content: "px-4 pb-3",
+    footer: "px-4 pb-4 flex items-center gap-2",
+  },
+  md: {
+    header: "p-6 pb-4",
+    content: "px-6 pb-4",
+    footer: "px-6 pb-6 flex items-center gap-3",
+  },
+  lg: {
+    header: "p-8 pb-5",
+    content: "px-8 pb-5",
+    footer: "px-8 pb-8 flex items-center gap-4",
+  },
+};
+
+export function Card({
+  variant = "default",
+  size = "md",
+  className,
+  children,
+  onClick,
+  onKeyDown,
+  role,
+  tabIndex,
+  ...props
+}: CardProps) {
+  const isClickable = Boolean(onClick);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    onKeyDown?.(event);
+    if (
+      !event.defaultPrevented &&
+      isClickable &&
+      event.currentTarget === event.target &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
+      event.preventDefault();
+      event.currentTarget.click();
+    }
+  }
+
   return (
-    <div className={cn("rounded-xl", CARD_VARIANT_CLASSES[variant], className)} {...props}>
+    <CardSizeContext.Provider value={size}>
+      <div
+        role={role ?? (isClickable ? "button" : undefined)}
+        tabIndex={tabIndex ?? (isClickable ? 0 : undefined)}
+        onClick={onClick}
+        onKeyDown={isClickable || onKeyDown ? handleKeyDown : undefined}
+        className={cn(
+          "rounded-xl",
+          CARD_VARIANT_CLASSES[variant],
+          isClickable &&
+            variant !== "interactive" &&
+            "cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </div>
+    </CardSizeContext.Provider>
+  );
+}
+
+export function CardHeader({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
+  const size = useContext(CardSizeContext);
+  return (
+    <div className={cn(CARD_SIZE_CLASSES[size].header, className)} {...props}>
       {children}
     </div>
   );
 }
 
-Card.Header = function CardHeader({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function CardTitle({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLHeadingElement>) {
   return (
-    <div className={cn("p-6 pb-4", className)} {...props}>
-      {children}
-    </div>
-  );
-}
-
-Card.Title = function CardTitle({ className, children, ...props }: HTMLAttributes<HTMLHeadingElement>) {
-  return (
-    <h3 className={cn("text-base font-bold text-slate-900 dark:text-white leading-snug", className)} {...props}>
+    <h3
+      className={cn(
+        "text-base font-bold leading-snug text-slate-900 dark:text-white",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </h3>
   );
 }
 
-Card.Description = function CardDescription({ className, children, ...props }: HTMLAttributes<HTMLParagraphElement>) {
+export function CardDescription({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLParagraphElement>) {
   return (
-    <p className={cn("mt-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed", className)} {...props}>
+    <p
+      className={cn(
+        "mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </p>
   );
 }
 
-Card.Content = function CardContent({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function CardContent({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
+  const size = useContext(CardSizeContext);
   return (
-    <div className={cn("px-6 pb-4", className)} {...props}>
+    <div className={cn(CARD_SIZE_CLASSES[size].content, className)} {...props}>
       {children}
     </div>
   );
 }
 
-Card.Footer = function CardFooter({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function CardFooter({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
+  const size = useContext(CardSizeContext);
   return (
-    <div className={cn("px-6 pb-6 flex items-center gap-3", className)} {...props}>
+    <div className={cn(CARD_SIZE_CLASSES[size].footer, className)} {...props}>
       {children}
     </div>
   );
-}`,
+}
+
+Card.Header = CardHeader;
+Card.Title = CardTitle;
+Card.Description = CardDescription;
+Card.Content = CardContent;
+Card.Footer = CardFooter;`,
   "Carousel": `"use client";
 
 import {
@@ -2304,6 +4137,477 @@ export function Checkbox({
     </label>
   );
 }`,
+  "CodeBlock": `"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type HTMLAttributes,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type CodeBlockLanguage =
+  | "typescript"
+  | "tsx"
+  | "javascript"
+  | "jsx"
+  | "json"
+  | "bash"
+  | "css"
+  | "text"
+  | (string & {});
+
+export type CodeBlockSize = "sm" | "md" | "lg";
+
+export interface CodeBlockProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
+  code?: string;
+  children?: string;
+  language?: CodeBlockLanguage;
+  filename?: string;
+  showLineNumbers?: boolean;
+  highlightLines?: number[];
+  size?: CodeBlockSize;
+  maxLines?: number;
+  collapsible?: boolean;
+  showCopyButton?: boolean;
+  copyText?: string;
+}
+
+type TokenKind =
+  | "plain"
+  | "comment"
+  | "string"
+  | "keyword"
+  | "literal"
+  | "number"
+  | "tag"
+  | "property"
+  | "function"
+  | "operator"
+  | "punctuation";
+
+interface Token {
+  kind: TokenKind;
+  value: string;
+}
+
+// ─── Style Maps ───────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<
+  CodeBlockSize,
+  { header: string; code: string; lineNo: string; linePad: string }
+> = {
+  sm: {
+    header: "px-3 py-1.5 text-[11px]",
+    code: "text-xs leading-5",
+    lineNo: "w-8 pr-3 text-[11px]",
+    linePad: "px-3 py-0.5",
+  },
+  md: {
+    header: "px-4 py-2 text-xs",
+    code: "text-sm leading-6",
+    lineNo: "w-10 pr-4 text-xs",
+    linePad: "px-4 py-0.5",
+  },
+  lg: {
+    header: "px-5 py-2.5 text-sm",
+    code: "text-base leading-7",
+    lineNo: "w-12 pr-4 text-sm",
+    linePad: "px-5 py-0.5",
+  },
+};
+
+const TOKEN_COLORS: Record<TokenKind, string> = {
+  plain: "text-slate-800 dark:text-slate-200",
+  comment: "italic text-slate-400 dark:text-slate-500",
+  string: "text-emerald-700 dark:text-emerald-300",
+  keyword: "font-medium text-sky-700 dark:text-sky-300",
+  literal: "text-rose-600 dark:text-rose-300",
+  number: "text-amber-700 dark:text-amber-300",
+  tag: "text-cyan-700 dark:text-cyan-300",
+  property: "text-indigo-700 dark:text-blue-200",
+  function: "text-violet-700 dark:text-amber-300",
+  operator: "text-slate-600 dark:text-slate-300",
+  punctuation: "text-slate-500 dark:text-slate-400",
+};
+
+// ─── Tokenizer ────────────────────────────────────────────────────────────────
+
+function buildTokenRules(
+  language: CodeBlockLanguage,
+): Array<{ kind: TokenKind; regex: RegExp }> {
+  const normalized = language.toLowerCase();
+  const isShell = normalized === "bash" || normalized === "sh" || normalized === "zsh";
+  const isCss = normalized === "css";
+  const isJson = normalized === "json";
+
+  if (normalized === "text" || normalized === "plain") {
+    return [];
+  }
+
+  const rules: Array<{ kind: TokenKind; regex: RegExp }> = [
+    {
+      kind: "comment",
+      regex: isShell
+        ? /#[^\\n]*/y
+        : /\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*/y,
+    },
+  ];
+
+  if (isJson) {
+    rules.push(
+      { kind: "property", regex: /"(?:\\\\.|[^"\\\\])*"(?=\\s*:)/y },
+      { kind: "string", regex: /"(?:\\\\.|[^"\\\\])*"/y },
+      { kind: "literal", regex: /\\b(?:true|false|null)\\b/y },
+      { kind: "number", regex: /-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b/y },
+      { kind: "punctuation", regex: /[{}[\\]:,]/y },
+    );
+    return rules;
+  }
+
+  rules.push(
+    {
+      kind: "string",
+      regex: /"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`(?:\\\\.|[^\`\\\\])*\`/y,
+    },
+    {
+      kind: "keyword",
+      regex: isShell
+        ? /\\b(?:export|echo|cd|npm|pnpm|npx|yarn|git|if|then|else|fi|for|do|done|exit|return|curl)\\b/y
+        : isCss
+          ? /@[a-z-]+|\\b(?:important|from|to|and|or|not|only|screen)\\b/y
+          : /\\b(?:import|from|export|default|function|return|const|let|var|if|else|for|while|switch|case|break|continue|new|class|extends|interface|type|enum|as|async|await|try|catch|finally|throw|in|of|typeof|instanceof|satisfies)\\b/y,
+    },
+    { kind: "literal", regex: /\\b(?:true|false|null|undefined)\\b/y },
+    {
+      kind: "number",
+      regex: isCss
+        ? /#[0-9a-fA-F]{3,8}\\b|\\b\\d+(?:\\.\\d+)?(?:px|rem|em|%|vh|vw|ms|s)?\\b/y
+        : /\\b\\d+(?:\\.\\d+)?\\b/y,
+    },
+    { kind: "tag", regex: /<\\/?[A-Za-z][\\w.-]*/y },
+    { kind: "function", regex: /\\b[A-Za-z_$][\\w$]*(?=\\()/y },
+    {
+      kind: "property",
+      regex: isCss
+        ? /[a-z-]+(?=\\s*:)/y
+        : /\\b[A-Za-z_$][\\w$-]*(?=\\s*[=:])/y,
+    },
+    {
+      kind: "operator",
+      regex: /=>|===|!==|==|!=|<=|>=|\\+\\+|--|&&|\\|\\||[=+\\-*/%<>!&|^~?:]/y,
+    },
+    { kind: "punctuation", regex: /[{}[\\]().,;]/y },
+  );
+
+  return rules;
+}
+
+function tokenizeToLines(code: string, language: CodeBlockLanguage): Token[][] {
+  const rules = buildTokenRules(language);
+  const flatTokens: Token[] = [];
+
+  if (rules.length === 0) {
+    flatTokens.push({ kind: "plain", value: code });
+  } else {
+    let cursor = 0;
+    while (cursor < code.length) {
+      let matched = false;
+
+      for (const rule of rules) {
+        rule.regex.lastIndex = cursor;
+        const match = rule.regex.exec(code);
+        if (match?.index === cursor) {
+          flatTokens.push({ kind: rule.kind, value: match[0] });
+          cursor += match[0].length;
+          matched = true;
+          break;
+        }
+      }
+
+      if (!matched) {
+        flatTokens.push({ kind: "plain", value: code[cursor] ?? "" });
+        cursor += 1;
+      }
+    }
+  }
+
+  const lines: Token[][] = [[]];
+  for (const token of flatTokens) {
+    const parts = token.value.split("\\n");
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        lines.push([]);
+      }
+      const segment = parts[i];
+      if (segment) {
+        lines[lines.length - 1]?.push({ kind: token.kind, value: segment });
+      }
+    }
+  }
+
+  return lines;
+}
+
+// ─── Icons ────────────────────────────────────────────────────────────────────
+
+function CopyIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <rect
+        x="5.5"
+        y="5.5"
+        width="8"
+        height="8"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 8.5l3 3 6-6.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronDownIcon({ rotated }: { rotated: boolean }) {
+  return (
+    <svg
+      className={cn(
+        "h-3.5 w-3.5 shrink-0 transition-transform",
+        rotated && "rotate-180",
+      )}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 6l4 4 4-4"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function CodeBlock({
+  code,
+  children,
+  language = "typescript",
+  filename,
+  showLineNumbers = false,
+  highlightLines,
+  size = "md",
+  maxLines,
+  collapsible = false,
+  showCopyButton = true,
+  copyText,
+  className,
+  ...props
+}: CodeBlockProps) {
+  const resolvedCode = code ?? (typeof children === "string" ? children : "");
+  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const lines = useMemo(
+    () => tokenizeToLines(resolvedCode, language),
+    [language, resolvedCode],
+  );
+
+  const highlightSet = useMemo(
+    () => new Set(highlightLines ?? []),
+    [highlightLines],
+  );
+
+  const collapseLimit =
+    maxLines ?? (collapsible ? 15 : undefined);
+  const canCollapse =
+    collapseLimit !== undefined &&
+    collapseLimit > 0 &&
+    lines.length > collapseLimit;
+  const isCollapsed = canCollapse && !expanded;
+  const visibleLines = isCollapsed ? lines.slice(0, collapseLimit) : lines;
+
+  const handleCopy = useCallback(async () => {
+    const payload = copyText ?? resolvedCode;
+    try {
+      await navigator.clipboard?.writeText(payload);
+      setCopied(true);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      timerRef.current = setTimeout(() => {
+        setCopied(false);
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable in restricted environments
+    }
+  }, [copyText, resolvedCode]);
+
+  const tokens = SIZE_CLASSES[size];
+  const hasHeader = Boolean(filename || language || showCopyButton);
+
+  return (
+    <div
+      {...props}
+      className={cn(
+        "relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-slate-900 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-100",
+        className,
+      )}
+    >
+      {hasHeader && (
+        <div
+          className={cn(
+            "flex items-center justify-between gap-3 border-b border-slate-200 bg-white dark:border-[#1f2937] dark:bg-[#161b22]",
+            tokens.header,
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {filename && (
+              <span className="truncate font-mono font-medium text-slate-700 dark:text-slate-300">
+                {filename}
+              </span>
+            )}
+            {language && (
+              <span className="shrink-0 rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-400">
+                {language}
+              </span>
+            )}
+          </div>
+
+          {showCopyButton && (
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopy();
+              }}
+              aria-label={copied ? "Copied code" : "Copy code"}
+              className={cn(
+                "ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                copied
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-white",
+              )}
+            >
+              {copied ? <CheckIcon /> : <CopyIcon />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="overflow-x-auto py-3">
+        <pre className={cn("font-mono", tokens.code)}>
+          <code>
+            {visibleLines.map((lineTokens, idx) => {
+              const lineNumber = idx + 1;
+              const isHighlighted = highlightSet.has(lineNumber);
+
+              return (
+                <div
+                  key={lineNumber}
+                  data-line={lineNumber}
+                  data-highlighted={isHighlighted ? "true" : undefined}
+                  className={cn(
+                    "flex min-w-full",
+                    tokens.linePad,
+                    isHighlighted &&
+                      "border-l-2 border-primary bg-primary/10 dark:bg-primary/15",
+                  )}
+                >
+                  {showLineNumbers && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "shrink-0 select-none text-right font-mono text-slate-400 dark:text-slate-600",
+                        tokens.lineNo,
+                      )}
+                    >
+                      {lineNumber}
+                    </span>
+                  )}
+                  <span className="flex-1 whitespace-pre">
+                    {lineTokens.length === 0
+                      ? " "
+                      : lineTokens.map((token, tokenIdx) => (
+                          <span
+                            key={\`\${lineNumber}-\${tokenIdx}\`}
+                            className={TOKEN_COLORS[token.kind]}
+                          >
+                            {token.value}
+                          </span>
+                        ))}
+                  </span>
+                </div>
+              );
+            })}
+          </code>
+        </pre>
+      </div>
+
+      {canCollapse && (
+        <div className="flex justify-center border-t border-slate-200 bg-white/90 px-4 py-2 dark:border-[#1f2937] dark:bg-[#161b22]">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:text-slate-300 dark:hover:bg-[#1f2937] dark:hover:text-white"
+          >
+            <span>
+              {expanded ? "Show less" : \`Show more (\${lines.length} lines)\`}
+            </span>
+            <ChevronDownIcon rotated={expanded} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}`,
   "Collapsible": `"use client";
 
 import React, { createContext, useContext, useState, useCallback, type ReactNode } from "react";
@@ -2427,13 +4731,31 @@ Collapsible.Content = function CollapsibleContent({ children, className }: Colla
 };`,
   "Combobox": `"use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/utils";
+import { BottomSheet } from "./BottomSheet";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type ComboboxSize = "sm" | "md" | "lg";
 
 export interface ComboboxOption {
   label: string;
   value: string;
   description?: string;
+  icon?: ReactNode;
+  badge?: ReactNode;
   disabled?: boolean;
 }
 
@@ -2446,178 +4768,734 @@ export interface ComboboxProps {
   emptyText?: string;
   label?: string;
   description?: string;
+  error?: string;
+  size?: ComboboxSize;
+  disabled?: boolean;
+  clearable?: boolean;
+  allowCreate?: boolean;
+  onCreateOption?: (inputValue: string) => void;
+  createLabel?: (inputValue: string) => string;
+  leadingIcon?: ReactNode;
+  bottomSheet?: boolean;
+  mobileTitle?: string;
+  name?: string;
+  id?: string;
   className?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean | "true" | "false";
 }
 
-export function Combobox({
-  options,
-  value,
-  defaultValue,
-  onValueChange,
-  placeholder = "Search...",
-  emptyText = "No results",
-  label,
-  description,
-  className,
-}: ComboboxProps) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [internalValue, setInternalValue] = useState(defaultValue ?? "");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const listboxId = useId();
-  const inputId = useId();
-  const isControlled = value !== undefined;
-  const selectedValue = isControlled ? value : internalValue;
+// ─── Constants ────────────────────────────────────────────────────────────────
 
-  const selectedOption = useMemo(
-    () => options.find((option) => option.value === selectedValue),
-    [options, selectedValue]
+const SIZE_CLASSES: Record<
+  ComboboxSize,
+  {
+    input: string;
+    label: string;
+    icon: string;
+    option: string;
+    withLeadingIcon: string;
+  }
+> = {
+  sm: {
+    input: "h-8 pl-3 text-xs",
+    label: "text-xs",
+    icon: "h-3.5 w-3.5",
+    option: "px-2.5 py-1.5 text-xs",
+    withLeadingIcon: "pl-8",
+  },
+  md: {
+    input: "h-10 pl-3.5 text-sm",
+    label: "text-sm",
+    icon: "h-4 w-4",
+    option: "px-3 py-2 text-sm",
+    withLeadingIcon: "pl-9",
+  },
+  lg: {
+    input: "h-12 pl-4 text-base",
+    label: "text-sm",
+    icon: "h-4.5 w-4.5",
+    option: "px-3.5 py-2.5 text-base",
+    withLeadingIcon: "pl-10",
+  },
+};
+
+function defaultCreateLabel(inputValue: string): string {
+  return \`Create "\${inputValue}"\`;
+}
+
+const DESKTOP_MEDIA_QUERY = "(min-width: 640px)";
+
+function subscribeDesktopMedia(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
+function getDesktopSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function getDesktopServerSnapshot(): boolean {
+  return true;
+}
+
+function useIsDesktop(): boolean {
+  return useSyncExternalStore(
+    subscribeDesktopMedia,
+    getDesktopSnapshot,
+    getDesktopServerSnapshot,
   );
+}
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter(
-      (option) =>
-        option.label.toLowerCase().includes(q) || option.description?.toLowerCase().includes(q)
+function renderBadge(badge: ReactNode): ReactNode {
+  if (badge === undefined || badge === null) return null;
+  if (typeof badge === "string" || typeof badge === "number") {
+    return (
+      <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary dark:bg-primary/20">
+        {badge}
+      </span>
     );
-  }, [options, query]);
+  }
+  return <span className="shrink-0">{badge}</span>;
+}
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const Combobox = forwardRef<HTMLInputElement, ComboboxProps>(
+  function ComboboxRoot(
+    {
+      options,
+      value,
+      defaultValue,
+      onValueChange,
+      placeholder = "Search...",
+      emptyText = "No results",
+      label,
+      description,
+      error,
+      size = "md",
+      disabled = false,
+      clearable = true,
+      allowCreate = false,
+      onCreateOption,
+      createLabel = defaultCreateLabel,
+      leadingIcon,
+      bottomSheet = true,
+      mobileTitle,
+      name,
+      id,
+      className,
+      "aria-label": ariaLabel,
+      "aria-describedby": ariaDescribedBy,
+      "aria-invalid": ariaInvalid,
+    },
+    ref,
+  ) {
+    const isDesktop = useIsDesktop();
+    const useMobileSheet = !isDesktop && bottomSheet;
+
+    const generatedId = useId();
+    const listboxId = useId();
+    const inputId = id ?? generatedId;
+
+    const isControlled = value !== undefined;
+    const [internalValue, setInternalValue] = useState(defaultValue ?? "");
+    const selectedValue = isControlled ? value : internalValue;
+
+    const selectedOption = useMemo(
+      () => options.find((option) => option.value === selectedValue),
+      [options, selectedValue],
+    );
+
+    const committedDisplay = useMemo(
+      () =>
+        selectedValue
+          ? (selectedOption?.label ?? selectedValue)
+          : "",
+      [selectedOption, selectedValue],
+    );
+
+    const [query, setQuery] = useState(committedDisplay);
+    const [open, setOpen] = useState(false);
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+    const containerRef = useRef<HTMLDivElement>(null);
+    const listboxRef = useRef<HTMLDivElement>(null);
+
+    const trimmedQuery = query.trim();
+
+    const filtered = useMemo(() => {
+      const q = trimmedQuery.toLowerCase();
+      if (!q) return options;
+      return options.filter(
+        (option) =>
+          option.label.toLowerCase().includes(q) ||
+          option.description?.toLowerCase().includes(q),
+      );
+    }, [options, trimmedQuery]);
+
+    const hasExactMatch = useMemo(() => {
+      if (!trimmedQuery) return false;
+      const lower = trimmedQuery.toLowerCase();
+      return options.some(
+        (opt) =>
+          opt.label.toLowerCase() === lower ||
+          opt.value.toLowerCase() === lower,
+      );
+    }, [options, trimmedQuery]);
+
+    const showCreateOption = Boolean(
+      allowCreate && trimmedQuery.length > 0 && !hasExactMatch,
+    );
+    const createOptionIndex = showCreateOption ? filtered.length : -1;
+    const totalCount = filtered.length + (showCreateOption ? 1 : 0);
+
+    const isIndexSelectable = useCallback(
+      (idx: number) => {
+        if (idx < 0 || idx >= totalCount) return false;
+        if (showCreateOption && idx === createOptionIndex) return true;
+        return !filtered[idx]?.disabled;
+      },
+      [totalCount, showCreateOption, createOptionIndex, filtered],
+    );
+
+    const findFirstSelectableIndex = useCallback(() => {
+      for (let i = 0; i < totalCount; i++) {
+        if (isIndexSelectable(i)) return i;
+      }
+      return -1;
+    }, [totalCount, isIndexSelectable]);
+
+    const findNextSelectableIndex = useCallback(
+      (current: number, direction: 1 | -1) => {
+        if (totalCount === 0) return -1;
+        for (let step = 1; step <= totalCount; step++) {
+          const candidate = current + direction * step;
+          if (candidate < 0 || candidate >= totalCount) break;
+          if (isIndexSelectable(candidate)) return candidate;
+        }
+        return isIndexSelectable(current) ? current : findFirstSelectableIndex();
+      },
+      [totalCount, isIndexSelectable, findFirstSelectableIndex],
+    );
+
+    // Sync input display with selected value whenever dropdown closes or value changes while closed
+    useEffect(() => {
+      if (!open) {
+        setQuery(committedDisplay);
+      }
+    }, [committedDisplay, open]);
+
+    // Close on click outside (desktop / inline mode)
+    useEffect(() => {
+      if (!open || useMobileSheet) return;
+      const onPointerDown = (event: MouseEvent) => {
+        if (!containerRef.current?.contains(event.target as Node)) {
+          setOpen(false);
+        }
+      };
+      window.addEventListener("mousedown", onPointerDown);
+      return () => window.removeEventListener("mousedown", onPointerDown);
+    }, [open, useMobileSheet]);
+
+    // Scroll highlighted option into view
+    useEffect(() => {
+      if (!open || highlightedIndex < 0) return;
+      const el = listboxRef.current?.querySelector<HTMLElement>(
+        \`[data-combobox-index="\${highlightedIndex}"]\`,
+      );
+      el?.scrollIntoView?.({ block: "nearest" });
+    }, [open, highlightedIndex]);
+
+    const selectValue = useCallback(
+      (nextValue: string, explicitLabel?: string) => {
+        if (!isControlled) setInternalValue(nextValue);
+        onValueChange?.(nextValue);
+        const matched = options.find((option) => option.value === nextValue);
+        setQuery(
+          explicitLabel ??
+            matched?.label ??
+            (nextValue ? nextValue : ""),
+        );
         setOpen(false);
+      },
+      [isControlled, onValueChange, options],
+    );
+
+    const handleCreate = useCallback(() => {
+      if (!trimmedQuery) return;
+      onCreateOption?.(trimmedQuery);
+      selectValue(trimmedQuery, trimmedQuery);
+    }, [trimmedQuery, onCreateOption, selectValue]);
+
+    const handleClear = useCallback(() => {
+      if (!isControlled) setInternalValue("");
+      onValueChange?.("");
+      setQuery("");
+      setOpen(false);
+    }, [isControlled, onValueChange]);
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+      if (disabled) return;
+
+      if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        setOpen(true);
+        const firstIdx = findFirstSelectableIndex();
+        setHighlightedIndex(firstIdx >= 0 ? firstIdx : 0);
+        return;
+      }
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setHighlightedIndex((prev) => findNextSelectableIndex(prev, 1));
+        return;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setHighlightedIndex((prev) => findNextSelectableIndex(prev, -1));
+        return;
+      }
+
+      if (event.key === "Home" && open) {
+        event.preventDefault();
+        setHighlightedIndex(findFirstSelectableIndex());
+        return;
+      }
+
+      if (event.key === "End" && open) {
+        event.preventDefault();
+        for (let i = totalCount - 1; i >= 0; i--) {
+          if (isIndexSelectable(i)) {
+            setHighlightedIndex(i);
+            break;
+          }
+        }
+        return;
+      }
+
+      if (event.key === "Enter" && open) {
+        event.preventDefault();
+        if (showCreateOption && highlightedIndex === createOptionIndex) {
+          handleCreate();
+          return;
+        }
+        const option = filtered[highlightedIndex];
+        if (option && !option.disabled) {
+          selectValue(option.value, option.label);
+        }
+        return;
+      }
+
+      if (event.key === "Escape") {
+        setOpen(false);
+        setQuery(committedDisplay);
       }
     };
-    window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [open]);
 
-  useEffect(() => {
-    if (selectedOption && !open) {
-      setQuery(selectedOption.label);
-    }
-  }, [selectedOption, open]);
+    const s = SIZE_CLASSES[size];
+    const showClear = Boolean(clearable && selectedValue && !disabled);
+    const activeOptionId =
+      open && highlightedIndex >= 0 && highlightedIndex < totalCount
+        ? \`\${listboxId}-option-\${highlightedIndex}\`
+        : undefined;
 
-  const selectValue = (nextValue: string) => {
-    if (!isControlled) setInternalValue(nextValue);
-    onValueChange?.(nextValue);
-    const nextOption = options.find((option) => option.value === nextValue);
-    setQuery(nextOption?.label ?? "");
-    setOpen(false);
-  };
+    const optionsListContent = (
+      <>
+        {filtered.length === 0 && !showCreateOption && (
+          <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+            {emptyText}
+          </p>
+        )}
 
-  return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      {label && <label htmlFor={inputId} className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</label>}
+        {filtered.map((option, index) => {
+          const isSelected = selectedValue === option.value;
+          const isHighlighted = index === highlightedIndex;
 
-      <div ref={containerRef} className="relative">
-        <input
-          id={inputId}
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={listboxId}
-          aria-activedescendant={open ? \`\${listboxId}-option-\${highlightedIndex}\` : undefined}
-          aria-autocomplete="list"
-          autoComplete="off"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOpen(true);
-            setHighlightedIndex(0);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(event) => {
-            if (!open && event.key === "ArrowDown") {
-              setOpen(true);
-              return;
-            }
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setHighlightedIndex((index) => Math.min(index + 1, filtered.length - 1));
-            }
-            if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setHighlightedIndex((index) => Math.max(index - 1, 0));
-            }
-            if (event.key === "Enter") {
-              event.preventDefault();
-              const option = filtered[highlightedIndex];
-              if (option && !option.disabled) selectValue(option.value);
-            }
-            if (event.key === "Escape") {
-              setOpen(false);
-            }
-          }}
-          placeholder={placeholder}
-          className={cn(
-            "h-10 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-hidden transition-all",
-            "hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20",
-            "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600"
-          )}
-        />
-        <span className="material-symbols-outlined pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-slate-400">
-          {open ? "expand_less" : "expand_more"}
-        </span>
-
-        {open && (
-          <div
-            id={listboxId}
-            role="listbox"
-            className="absolute z-40 mt-2 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-[#1f2937] dark:bg-[#161b22]"
-          >
-            {filtered.length === 0 && (
-              <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{emptyText}</p>
-            )}
-            {filtered.map((option, index) => {
-              const isSelected = selectedValue === option.value;
-              const isHighlighted = index === highlightedIndex;
-              return (
-                <button
-                  key={option.value}
-                  id={\`\${listboxId}-option-\${index}\`}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected || undefined}
-                  disabled={option.disabled}
-                  onMouseEnter={() => setHighlightedIndex(index)}
-                  onClick={() => !option.disabled && selectValue(option.value)}
-                  className={cn(
-                    "flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left transition-colors",
-                    isHighlighted && "bg-primary/10",
-                    !isHighlighted && "hover:bg-slate-50 dark:hover:bg-[#0d1117]",
-                    option.disabled && "cursor-not-allowed opacity-50"
-                  )}
-                >
+          return (
+            <button
+              key={option.value}
+              id={\`\${listboxId}-option-\${index}\`}
+              data-combobox-index={index}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              disabled={option.disabled}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => {
+                if (!option.disabled) setHighlightedIndex(index);
+              }}
+              onClick={() => {
+                if (!option.disabled) {
+                  selectValue(option.value, option.label);
+                }
+              }}
+              className={cn(
+                "flex w-full items-start justify-between gap-2 rounded-lg text-left transition-colors",
+                s.option,
+                isHighlighted && !option.disabled && "bg-primary/10 dark:bg-primary/20",
+                !isHighlighted && "hover:bg-slate-50 dark:hover:bg-[#0d1117]",
+                option.disabled && "cursor-not-allowed opacity-50",
+              )}
+            >
+              <span className="flex min-w-0 flex-1 items-start gap-2">
+                {option.icon && (
                   <span
                     className={cn(
-                      "mt-0.5 material-symbols-outlined text-[16px]",
-                      isSelected ? "text-primary" : "text-transparent"
+                      "mt-0.5 flex shrink-0 items-center",
+                      s.icon,
+                      isSelected ? "text-primary" : "text-slate-400 dark:text-slate-500",
                     )}
                   >
-                    check
+                    {option.icon}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-slate-900 dark:text-white">{option.label}</span>
-                    {option.description && (
-                      <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
-                        {option.description}
-                      </span>
+                )}
+
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        "truncate text-slate-900 dark:text-white",
+                        isSelected && "font-medium text-primary dark:text-primary",
+                      )}
+                    >
+                      {option.label}
+                    </span>
+                    {option.badge !== undefined && renderBadge(option.badge)}
+                  </span>
+                  {option.description && (
+                    <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+              </span>
+
+              <svg
+                className={cn(
+                  "mt-0.5 shrink-0",
+                  s.icon,
+                  isSelected ? "text-primary" : "text-transparent",
+                )}
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3.5 8.5L6.5 11.5L12.5 4.5"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          );
+        })}
+
+        {showCreateOption && (
+          <button
+            id={\`\${listboxId}-option-\${createOptionIndex}\`}
+            data-combobox-index={createOptionIndex}
+            type="button"
+            role="option"
+            aria-selected={false}
+            onMouseDown={(event) => event.preventDefault()}
+            onMouseEnter={() => setHighlightedIndex(createOptionIndex)}
+            onClick={handleCreate}
+            className={cn(
+              "mt-0.5 flex w-full items-center gap-2 rounded-lg text-left font-medium text-primary transition-colors",
+              s.option,
+              highlightedIndex === createOptionIndex
+                ? "bg-primary/15 dark:bg-primary/25"
+                : "bg-primary/5 hover:bg-primary/10 dark:bg-primary/10 dark:hover:bg-primary/20",
+            )}
+          >
+            <svg
+              className={cn("shrink-0", s.icon)}
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M8 3.5V12.5M3.5 8H12.5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="truncate">{createLabel(trimmedQuery)}</span>
+          </button>
+        )}
+      </>
+    );
+
+    return (
+      <div className={cn("flex flex-col gap-1.5", className)}>
+        {label && (
+          <label
+            htmlFor={inputId}
+            className={cn(
+              "font-medium text-slate-700 dark:text-slate-300",
+              s.label,
+              disabled && "opacity-50",
+            )}
+          >
+            {label}
+          </label>
+        )}
+
+        <div ref={containerRef} className="relative">
+          {leadingIcon && (
+            <span
+              className={cn(
+                "pointer-events-none absolute left-3 top-1/2 flex -translate-y-1/2 items-center text-slate-400",
+                s.icon,
+                disabled && "opacity-50",
+              )}
+            >
+              {leadingIcon}
+            </span>
+          )}
+
+          {useMobileSheet ? (
+            <>
+              <button
+                id={inputId}
+                type="button"
+                disabled={disabled}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                aria-controls={open ? listboxId : undefined}
+                aria-label={ariaLabel}
+                aria-describedby={ariaDescribedBy}
+                onClick={() => {
+                  if (disabled) return;
+                  setQuery("");
+                  setHighlightedIndex(0);
+                  setOpen(true);
+                }}
+                className={cn(
+                  "flex w-full items-center rounded-lg border border-slate-200 bg-white text-left outline-hidden transition-all",
+                  "hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20",
+                  "dark:border-[#1f2937] dark:bg-[#0d1117] dark:hover:border-slate-600",
+                  s.input,
+                  leadingIcon && s.withLeadingIcon,
+                  showClear ? "pr-16" : "pr-10",
+                  committedDisplay
+                    ? "text-slate-900 dark:text-white"
+                    : "text-slate-400 dark:text-slate-500",
+                  error &&
+                    "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500 dark:focus:border-red-500",
+                  disabled && "cursor-not-allowed opacity-50",
+                )}
+              >
+                <span className="truncate">{committedDisplay || placeholder}</span>
+              </button>
+
+              <input
+                ref={ref}
+                type="hidden"
+                name={name}
+                value={selectedValue}
+                disabled={disabled}
+                aria-invalid={Boolean(error) || ariaInvalid}
+              />
+            </>
+          ) : (
+            <input
+              ref={ref}
+              id={inputId}
+              role="combobox"
+              disabled={disabled}
+              aria-expanded={open}
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
+              aria-autocomplete="list"
+              aria-label={ariaLabel}
+              aria-describedby={ariaDescribedBy}
+              aria-invalid={Boolean(error) || ariaInvalid}
+              autoComplete="off"
+              value={query}
+              placeholder={placeholder}
+              onChange={(event) => {
+                const nextQuery = event.target.value;
+                setQuery(nextQuery);
+                setOpen(true);
+                setHighlightedIndex(0);
+              }}
+              onFocus={() => {
+                if (!disabled) setOpen(true);
+              }}
+              onKeyDown={handleKeyDown}
+              className={cn(
+                "w-full rounded-lg border border-slate-200 bg-white text-slate-900 outline-hidden transition-all",
+                "placeholder:text-slate-400 hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20",
+                "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:placeholder:text-slate-500 dark:hover:border-slate-600",
+                s.input,
+                leadingIcon && s.withLeadingIcon,
+                showClear ? "pr-16" : "pr-10",
+                error &&
+                  "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500 dark:focus:border-red-500",
+                disabled && "cursor-not-allowed opacity-50",
+              )}
+            />
+          )}
+
+          {showClear && (
+            <button
+              type="button"
+              aria-label="Clear selection"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={handleClear}
+              className={cn(
+                "absolute right-8 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 transition-colors",
+                "hover:bg-slate-100 hover:text-slate-600",
+                "dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+              )}
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M12 4L4 12M4 4l8 8"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          )}
+
+          <span
+            className={cn(
+              "pointer-events-none absolute right-3 top-1/2 flex -translate-y-1/2 items-center text-slate-400 transition-transform duration-200",
+              open && "rotate-180 text-primary",
+              disabled && "opacity-50",
+            )}
+            aria-hidden="true"
+          >
+            <svg className={s.icon} viewBox="0 0 16 16" fill="none">
+              <path
+                d="M4 6L8 10L12 6"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+
+          {!useMobileSheet && name && (
+            <input
+              type="hidden"
+              name={name}
+              value={selectedValue}
+              disabled={disabled}
+            />
+          )}
+
+          {!useMobileSheet && open && !disabled && (
+            <div
+              ref={listboxRef}
+              id={listboxId}
+              role="listbox"
+              className="absolute z-40 mt-2 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-[#1f2937] dark:bg-[#161b22]"
+            >
+              {optionsListContent}
+            </div>
+          )}
+
+          {useMobileSheet && (
+            <BottomSheet
+              open={open}
+              onOpenChange={(next) => {
+                setOpen(next);
+                if (!next) setQuery(committedDisplay);
+              }}
+              title={mobileTitle ?? label ?? placeholder}
+              desktopCentered={false}
+              size="lg"
+            >
+              <div className="space-y-3">
+                <div className="relative">
+                  <input
+                    type="text"
+                    role="combobox"
+                    aria-expanded={open}
+                    aria-controls={listboxId}
+                    aria-activedescendant={activeOptionId}
+                    aria-autocomplete="list"
+                    aria-label={ariaLabel ?? label ?? placeholder}
+                    autoComplete="off"
+                    value={query}
+                    placeholder={placeholder}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setHighlightedIndex(0);
+                    }}
+                    onKeyDown={handleKeyDown}
+                    className={cn(
+                      "h-10 w-full rounded-lg border border-slate-200 bg-white px-3.5 pr-9 text-sm text-slate-900 outline-hidden transition-all",
+                      "placeholder:text-slate-400 focus:border-primary focus:ring-2 focus:ring-primary/20",
+                      "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:placeholder:text-slate-500",
                     )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setQuery("");
+                        setHighlightedIndex(0);
+                      }}
+                      className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-[#1f2937] dark:hover:text-slate-200"
+                    >
+                      <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  ref={listboxRef}
+                  id={listboxId}
+                  role="listbox"
+                  className="max-h-[50dvh] space-y-0.5 overflow-y-auto"
+                >
+                  {optionsListContent}
+                </div>
+              </div>
+            </BottomSheet>
+          )}
+        </div>
+
+        {description && !error && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
         )}
       </div>
-
-      {description && <p className="text-xs text-slate-500 dark:text-slate-400">{description}</p>}
-    </div>
-  );
-}`,
+    );
+  },
+);`,
   "Command": `"use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
@@ -3575,49 +6453,70 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type InputHTMLAttributes,
 } from "react";
 import { cn } from "@/lib/utils";
-import { Calendar } from "./Calendar";
-import type { CalendarMode, CalendarSelected } from "./Calendar";
+import { AdaptivePopover } from "./AdaptivePopover";
+import {
+  Calendar,
+  type CalendarMode,
+  type CalendarProps,
+  type CalendarSelected,
+  type CalendarWeekStartsOn,
+} from "./Calendar";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type DatePickerSize = "sm" | "md" | "lg";
 
 export interface DatePickerProps
   extends Omit<
     InputHTMLAttributes<HTMLInputElement>,
-    "type" | "value" | "onChange" | "defaultValue"
+    "type" | "value" | "onChange" | "defaultValue" | "size"
   > {
   label?: string;
   description?: string;
   error?: string;
+  size?: DatePickerSize;
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
   mode?: CalendarMode;
   placeholder?: string;
+  fromDate?: Date;
+  toDate?: Date;
+  fromYear?: number;
+  toYear?: number;
+  disabledDates?: CalendarProps["disabled"];
+  weekStartsOn?: CalendarWeekStartsOn;
+  clearable?: boolean;
+  showFooterActions?: boolean;
+  mobileTitle?: string;
 }
 
-function formatDate(dateStr: string): string {
-  if (!dateStr) return "";
-  const parts = dateStr.split("-").map(Number);
-  const y = parts[0] ?? 0;
-  const m = parts[1] ?? 1;
-  const d = parts[2] ?? 1;
+// ─── Date Parsing & Formatting ────────────────────────────────────────────────
+
+function parseIsoDate(raw: string): Date | undefined {
+  const trimmed = raw.trim();
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(trimmed);
+  if (!match) return undefined;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
   const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function toDate(dateStr: string): Date {
-  const parts = dateStr.split("-").map(Number);
-  const y = parts[0] ?? 0;
-  const m = parts[1] ?? 1;
-  const d = parts[2] ?? 1;
-  return new Date(y, m - 1, d);
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== y ||
+    date.getMonth() !== m - 1 ||
+    date.getDate() !== d
+  ) {
+    return undefined;
+  }
+  date.setHours(0, 0, 0, 0);
+  return date;
 }
 
 function dateToString(date: Date): string {
@@ -3627,35 +6526,221 @@ function dateToString(date: Date): string {
   return \`\${y}-\${m}-\${d}\`;
 }
 
+function formatSingleDate(date: Date): string {
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function parseSelectedValue(
+  valueStr: string,
+  mode: CalendarMode,
+): CalendarSelected | undefined {
+  const trimmed = valueStr.trim();
+  if (!trimmed) return undefined;
+
+  if (mode === "single") {
+    return parseIsoDate(trimmed);
+  }
+
+  if (mode === "range") {
+    const parts = trimmed.split(/\\s*(?:→|to)\\s*/);
+    const from = parts[0] ? parseIsoDate(parts[0]) : undefined;
+    const to = parts[1] ? parseIsoDate(parts[1]) : undefined;
+    if (!from) return undefined;
+    return to ? { from, to } : { from };
+  }
+
+  const dates = trimmed
+    .split(",")
+    .map((part) => parseIsoDate(part))
+    .filter((d): d is Date => d !== undefined);
+  return dates.length > 0 ? dates : undefined;
+}
+
+function formatDisplayValue(valueStr: string, mode: CalendarMode): string {
+  const trimmed = valueStr.trim();
+  if (!trimmed) return "";
+
+  if (mode === "single") {
+    const parsed = parseIsoDate(trimmed);
+    return parsed ? formatSingleDate(parsed) : trimmed;
+  }
+
+  if (mode === "range") {
+    const parts = trimmed.split(/\\s*(?:→|to)\\s*/);
+    const from = parts[0] ? parseIsoDate(parts[0]) : undefined;
+    const to = parts[1] ? parseIsoDate(parts[1]) : undefined;
+    if (!from) return trimmed;
+    if (to) return \`\${formatSingleDate(from)} → \${formatSingleDate(to)}\`;
+    return \`\${formatSingleDate(from)} → ...\`;
+  }
+
+  const dates = trimmed
+    .split(",")
+    .map((part) => parseIsoDate(part))
+    .filter((d): d is Date => d !== undefined);
+  if (dates.length === 0) return trimmed;
+  if (dates.length <= 2) return dates.map(formatSingleDate).join(", ");
+  return \`\${dates.length} dates selected\`;
+}
+
+function getInitialMonth(selected: CalendarSelected | undefined): Date {
+  if (selected instanceof Date) {
+    return new Date(selected.getFullYear(), selected.getMonth(), 1);
+  }
+  if (Array.isArray(selected) && selected[0] instanceof Date) {
+    return new Date(selected[0].getFullYear(), selected[0].getMonth(), 1);
+  }
+  if (selected && typeof selected === "object" && "from" in selected) {
+    return new Date(selected.from.getFullYear(), selected.from.getMonth(), 1);
+  }
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), 1);
+}
+
+function isDateDisabled(
+  target: Date,
+  fromDate?: Date,
+  toDate?: Date,
+  disabledDates?: CalendarProps["disabled"],
+): boolean {
+  const normalized = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate(),
+  );
+  if (fromDate) {
+    const fromNorm = new Date(
+      fromDate.getFullYear(),
+      fromDate.getMonth(),
+      fromDate.getDate(),
+    );
+    if (normalized.getTime() < fromNorm.getTime()) return true;
+  }
+  if (toDate) {
+    const toNorm = new Date(
+      toDate.getFullYear(),
+      toDate.getMonth(),
+      toDate.getDate(),
+    );
+    if (normalized.getTime() > toNorm.getTime()) return true;
+  }
+  if (!disabledDates) return false;
+  const list = Array.isArray(disabledDates) ? disabledDates : [disabledDates];
+  for (const entry of list) {
+    if (typeof entry === "function") {
+      if (entry(normalized)) return true;
+    } else if (
+      entry.getFullYear() === normalized.getFullYear() &&
+      entry.getMonth() === normalized.getMonth() &&
+      entry.getDate() === normalized.getDate()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const SIZE_CLASSES: Record<
+  DatePickerSize,
+  {
+    trigger: string;
+    triggerWithClear: string;
+    label: string;
+    icon: string;
+    clearRight: string;
+  }
+> = {
+  sm: {
+    trigger: "h-8 pl-3 pr-9 text-xs",
+    triggerWithClear: "pr-14",
+    label: "text-xs",
+    icon: "h-3.5 w-3.5",
+    clearRight: "right-7",
+  },
+  md: {
+    trigger: "h-10 pl-3.5 pr-10 text-sm",
+    triggerWithClear: "pr-16",
+    label: "text-sm",
+    icon: "h-4 w-4",
+    clearRight: "right-8",
+  },
+  lg: {
+    trigger: "h-12 pl-4 pr-11 text-base",
+    triggerWithClear: "pr-18",
+    label: "text-sm",
+    icon: "h-4.5 w-4.5",
+    clearRight: "right-9",
+  },
+};
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
 export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(
   function DatePickerRoot(
     {
       label,
       description,
       error,
+      size = "md",
       value,
       defaultValue,
       onChange,
       mode = "single",
       placeholder = "Pick a date",
+      fromDate,
+      toDate,
+      fromYear,
+      toYear,
+      disabledDates,
+      weekStartsOn = 0,
+      clearable = true,
+      showFooterActions = true,
+      mobileTitle,
       disabled,
       className,
       id,
+      name,
+      "aria-describedby": ariaDescribedBy,
+      "aria-invalid": ariaInvalid,
       ...props
     },
     ref,
   ) {
     const [open, setOpen] = useState(false);
     const [internalValue, setInternalValue] = useState(defaultValue ?? "");
-    const containerRef = useRef<HTMLDivElement>(null);
+    const triggerContainerRef = useRef<HTMLDivElement>(null);
     const calendarId = useId();
 
     const isControlled = value !== undefined;
     const currentValue = isControlled ? value : internalValue;
 
-    const calendarSelected: CalendarSelected | undefined = currentValue
-      ? toDate(currentValue)
-      : undefined;
+    const calendarSelected = useMemo(
+      () => parseSelectedValue(currentValue, mode),
+      [currentValue, mode],
+    );
+
+    const [viewMonth, setViewMonth] = useState<Date>(() =>
+      getInitialMonth(calendarSelected),
+    );
+
+    // Sync viewMonth whenever the picker opens so it opens on the selected date's month
+    useEffect(() => {
+      if (open) {
+        setViewMonth(getInitialMonth(calendarSelected));
+      }
+    }, [open, calendarSelected]);
+
+    const commitValue = useCallback(
+      (nextStr: string) => {
+        if (!isControlled) setInternalValue(nextStr);
+        onChange?.(nextStr);
+      },
+      [isControlled, onChange],
+    );
 
     const handleSelect = useCallback(
       (selected: CalendarSelected) => {
@@ -3669,97 +6754,222 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(
           typeof selected === "object" &&
           "from" in selected
         ) {
-          const range = selected as { from: Date; to?: Date };
-          if (range.to) {
-            dateStr = \`\${dateToString(range.from)} → \${dateToString(range.to)}\`;
-          } else {
-            dateStr = dateToString(range.from);
-          }
+          dateStr = selected.to
+            ? \`\${dateToString(selected.from)} → \${dateToString(selected.to)}\`
+            : dateToString(selected.from);
         } else if (mode === "multiple" && Array.isArray(selected)) {
           dateStr = selected.map(dateToString).join(", ");
         }
 
-        if (!isControlled) setInternalValue(dateStr);
-        onChange?.(dateStr);
-        if (mode === "single") setOpen(false);
-      },
-      [mode, isControlled, onChange],
-    );
-
-    // Click outside to close
-    useEffect(() => {
-      if (!open) return;
-      const onPointerDown = (event: MouseEvent) => {
-        if (
-          !containerRef.current?.contains(event.target as Node)
-        ) {
+        commitValue(dateStr);
+        if (mode === "single") {
           setOpen(false);
         }
-      };
-      window.addEventListener("mousedown", onPointerDown);
-      return () => window.removeEventListener("mousedown", onPointerDown);
-    }, [open]);
+      },
+      [mode, commitValue],
+    );
+
+    const handleToday = useCallback(() => {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      setViewMonth(new Date(today.getFullYear(), today.getMonth(), 1));
+
+      if (mode === "single") {
+        if (!isDateDisabled(today, fromDate, toDate, disabledDates)) {
+          commitValue(dateToString(today));
+          setOpen(false);
+        }
+      }
+    }, [mode, fromDate, toDate, disabledDates, commitValue]);
+
+    const handleClear = useCallback(() => {
+      commitValue("");
+      setOpen(false);
+    }, [commitValue]);
 
     const inputId =
       id ?? (label ? label.toLowerCase().replace(/\\s+/g, "-") : undefined);
+    const s = SIZE_CLASSES[size];
+    const displayText = formatDisplayValue(currentValue, mode);
+    const showInlineClear = Boolean(clearable && currentValue && !disabled);
 
     return (
       <div className={cn("flex flex-col gap-1.5", className)}>
         {label && (
           <label
             htmlFor={inputId}
-            className="text-sm font-medium text-slate-700 dark:text-slate-300"
+            className={cn(
+              "font-medium text-slate-700 dark:text-slate-300",
+              s.label,
+              disabled && "opacity-50",
+            )}
           >
             {label}
           </label>
         )}
-        <div ref={containerRef} className="relative">
+
+        <div ref={triggerContainerRef} className="relative flex items-center">
           <button
+            id={inputId}
             type="button"
             disabled={disabled}
             aria-expanded={open}
             aria-haspopup="dialog"
-            aria-controls={calendarId}
-            onClick={() => setOpen(!open)}
+            aria-controls={open ? calendarId : undefined}
+            aria-describedby={ariaDescribedBy}
+            onClick={() => setOpen((prev) => !prev)}
             className={cn(
-              "h-10 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-left text-sm text-slate-900 outline-hidden transition-all",
+              "w-full rounded-lg border border-slate-200 bg-white text-left text-slate-900 outline-hidden transition-all",
+              s.trigger,
+              showInlineClear && s.triggerWithClear,
               "hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20",
               "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600",
+              open && !error && "border-primary ring-2 ring-primary/20 dark:border-primary",
               error &&
                 "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500",
               !currentValue && "text-slate-400 dark:text-slate-500",
+              disabled && "cursor-not-allowed opacity-50",
             )}
           >
-            <span className="flex items-center justify-between gap-2">
-              {currentValue ? formatDate(currentValue) : placeholder}
-              <span className="material-symbols-outlined text-[18px] text-slate-400">
-                calendar_month
-              </span>
+            <span className="block truncate">
+              {displayText || placeholder}
             </span>
           </button>
+
+          {showInlineClear && (
+            <button
+              type="button"
+              aria-label="Clear date"
+              onClick={(event) => {
+                event.stopPropagation();
+                commitValue("");
+              }}
+              className={cn(
+                "absolute inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors",
+                s.clearRight,
+                "hover:bg-slate-100 hover:text-slate-600",
+                "dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+              )}
+            >
+              <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M12 4L4 12M4 4l8 8"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          )}
+
+          <span
+            className="pointer-events-none absolute right-3 flex items-center text-slate-400"
+            aria-hidden="true"
+          >
+            <svg className={s.icon} viewBox="0 0 16 16" fill="none">
+              <rect
+                x="2"
+                y="3"
+                width="12"
+                height="11"
+                rx="2"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <path
+                d="M2 6.5H14M5 1.75V4M11 1.75V4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
 
           {/* Hidden input for form compatibility + ref forwarding */}
           <input
             ref={ref}
-            id={inputId}
             type="hidden"
             value={currentValue}
-            name={props.name}
+            name={name}
+            disabled={disabled}
+            aria-invalid={Boolean(error) || ariaInvalid}
             {...props}
           />
+        </div>
 
-          {/* Calendar dropdown */}
-          {open && (
-            <div id={calendarId} className="absolute z-40 mt-2 left-0 w-full">
-              <Calendar
-                mode={mode}
-                selected={calendarSelected}
-                onSelect={handleSelect}
-                className="w-full"
-              />
+        <AdaptivePopover
+          id={calendarId}
+          triggerRef={triggerContainerRef}
+          open={open}
+          onOpenChange={setOpen}
+          mobileTitle={mobileTitle ?? label ?? placeholder}
+          widthClassName="w-80"
+          className="p-3"
+        >
+          <Calendar
+            mode={mode}
+            selected={calendarSelected}
+            onSelect={handleSelect}
+            month={viewMonth}
+            onMonthChange={setViewMonth}
+            fromDate={fromDate}
+            toDate={toDate}
+            fromYear={fromYear}
+            toYear={toYear}
+            disabled={disabledDates}
+            weekStartsOn={weekStartsOn}
+            className="w-full border-0 bg-transparent p-0 dark:bg-transparent"
+          />
+
+          {showFooterActions && (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-[#1f2937]">
+              <button
+                type="button"
+                onClick={handleToday}
+                className={cn(
+                  "inline-flex items-center justify-center rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors",
+                  "hover:bg-slate-50 dark:border-[#1f2937] dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                )}
+              >
+                Today
+              </button>
+
+              <div className="flex items-center gap-2">
+                {clearable && currentValue && (
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className={cn(
+                      "inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 transition-colors",
+                      "hover:bg-slate-100 hover:text-slate-900",
+                      "dark:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-white",
+                      "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    )}
+                  >
+                    Clear
+                  </button>
+                )}
+
+                {(mode === "range" || mode === "multiple") && (
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className={cn(
+                      "inline-flex items-center justify-center rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors",
+                      "hover:bg-primary/90",
+                      "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    )}
+                  >
+                    Done
+                  </button>
+                )}
+              </div>
             </div>
           )}
-        </div>
+        </AdaptivePopover>
+
         {description && !error && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {description}
@@ -3774,7 +6984,13 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(
 );`,
   "Dialog": `"use client";
 
-import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useAnimatedMount } from "@/hooks/use-animated-mount";
@@ -3787,6 +7003,7 @@ export interface DialogProps {
   open: boolean;
   onClose: () => void;
   size?: DialogSize;
+  closeDisabled?: boolean;
   children: ReactNode;
   className?: string;
 }
@@ -3811,6 +7028,32 @@ export interface DialogFooterProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const SIZE_CLASSES: Record<DialogSize, string> = {
@@ -3828,23 +7071,33 @@ Dialog.Header = function DialogHeader({ children, className, ...props }: DialogH
       {children}
     </div>
   );
-}
+};
 
 Dialog.Title = function DialogTitle({ children, className, ...props }: DialogTitleProps) {
   return (
-    <h2 className={cn("text-lg font-semibold text-slate-900 dark:text-white pr-8", className)} {...props}>
+    <h2
+      className={cn("pr-8 text-lg font-semibold text-slate-900 dark:text-white", className)}
+      {...props}
+    >
       {children}
     </h2>
   );
-}
+};
 
-Dialog.Description = function DialogDescription({ children, className, ...props }: DialogDescriptionProps) {
+Dialog.Description = function DialogDescription({
+  children,
+  className,
+  ...props
+}: DialogDescriptionProps) {
   return (
-    <p className={cn("mt-1.5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed", className)} {...props}>
+    <p
+      className={cn("mt-1.5 text-sm leading-relaxed text-slate-500 dark:text-slate-400", className)}
+      {...props}
+    >
       {children}
     </p>
   );
-}
+};
 
 Dialog.Content = function DialogContent({ children, className, ...props }: DialogContentProps) {
   return (
@@ -3852,39 +7105,82 @@ Dialog.Content = function DialogContent({ children, className, ...props }: Dialo
       {children}
     </div>
   );
-}
+};
 
 Dialog.Footer = function DialogFooter({ children, className, ...props }: DialogFooterProps) {
   return (
-    <div className={cn("px-6 py-4 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-[#1f2937]", className)} {...props}>
+    <div
+      className={cn(
+        "flex items-center justify-end gap-3 border-t border-slate-100 px-6 py-4 dark:border-[#1f2937]",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </div>
   );
-}
+};
 
 // ─── Dialog ───────────────────────────────────────────────────────────────────
 
-export function Dialog({ open, onClose, size = "md", children, className }: DialogProps) {
+export function Dialog({
+  open,
+  onClose,
+  size = "md",
+  closeDisabled = false,
+  children,
+  className,
+}: DialogProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const { mounted, visible } = useAnimatedMount(open, 200);
 
+  // Freeze children snapshot while open so exit animations never flash empty content
+  const [frozenChildren, setFrozenChildren] = useState<ReactNode>(children);
+  if (open && !Object.is(frozenChildren, children)) {
+    setFrozenChildren(children);
+  }
+  const activeChildren = open ? children : frozenChildren;
+
+  // Ref-counted body scroll lock
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Escape key & focus trap
   useEffect(() => {
     if (!open) return;
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (!closeDisabled) {
+          e.stopPropagation();
+          onClose();
+        }
+        return;
+      }
+
       if (e.key === "Tab" && panelRef.current) {
         const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
         );
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        const isInside = active ? panelRef.current.contains(active) : false;
+
+        if (!isInside) {
+          e.preventDefault();
+          first?.focus();
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first?.focus();
         }
@@ -3892,29 +7188,36 @@ export function Dialog({ open, onClose, size = "md", children, className }: Dial
     };
 
     document.addEventListener("keydown", handleKey);
-    document.body.style.overflow = "hidden";
-
     return () => {
       document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = "";
     };
-  }, [open, onClose]);
+  }, [open, closeDisabled, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
   const panel = (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      aria-hidden={!open || undefined}
+      className={cn(
+        "fixed inset-0 z-50 flex items-center justify-center p-4",
+        !open && "pointer-events-none",
+      )}
       onClick={(e) => {
-        if (e.target === overlayRef.current) onClose();
+        if (e.target === overlayRef.current && !closeDisabled) {
+          onClose();
+        }
       }}
     >
       {/* Backdrop */}
       <div
+        aria-hidden="true"
+        onClick={() => {
+          if (!closeDisabled) onClose();
+        }}
         className={cn(
           "absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-200",
-          visible ? "opacity-100" : "opacity-0"
+          visible ? "opacity-100" : "pointer-events-none opacity-0",
         )}
       />
 
@@ -3923,27 +7226,42 @@ export function Dialog({ open, onClose, size = "md", children, className }: Dial
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
         className={cn(
-          "relative w-full rounded-2xl bg-white dark:bg-[#161b22] shadow-2xl shadow-black/20",
+          "relative w-full rounded-2xl bg-white shadow-2xl shadow-black/20 dark:bg-[#161b22]",
           "border border-slate-200 dark:border-[#1f2937]",
           "transition-all duration-200",
-          visible ? "opacity-100 scale-100" : "opacity-0 scale-95",
+          visible ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0",
           SIZE_CLASSES[size],
-          className
+          className,
         )}
       >
         {/* Close button */}
         <button
-          onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1f2937] hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+          type="button"
+          disabled={closeDisabled}
+          onClick={() => {
+            if (!closeDisabled) onClose();
+          }}
+          className={cn(
+            "absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition-colors",
+            "hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            "disabled:cursor-not-allowed disabled:opacity-50",
+          )}
           aria-label="Close dialog"
         >
-          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
-            <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M12 4L4 12M4 4l8 8"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
 
-        {children}
+        {activeChildren}
       </div>
     </div>
   );
@@ -3952,7 +7270,13 @@ export function Dialog({ open, onClose, size = "md", children, className }: Dial
 }`,
   "Drawer": `"use client";
 
-import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useAnimatedMount } from "@/hooks/use-animated-mount";
@@ -3967,6 +7291,7 @@ export interface DrawerProps {
   onClose: () => void;
   side?: DrawerSide;
   size?: DrawerSize;
+  closeDisabled?: boolean;
   children: ReactNode;
   className?: string;
 }
@@ -3991,6 +7316,32 @@ export interface DrawerFooterProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const SIZE_CLASSES: Record<DrawerSize, string> = {
@@ -4009,27 +7360,40 @@ const SIDE_CLASSES: Record<DrawerSide, { panel: string; hidden: string }> = {
 
 Drawer.Header = function DrawerHeader({ children, className, ...props }: DrawerHeaderProps) {
   return (
-    <div className={cn("px-6 pt-6 pb-4 border-b border-slate-100 dark:border-[#1f2937]", className)} {...props}>
+    <div
+      className={cn("border-b border-slate-100 px-6 pt-6 pb-4 dark:border-[#1f2937]", className)}
+      {...props}
+    >
       {children}
     </div>
   );
-}
+};
 
 Drawer.Title = function DrawerTitle({ children, className, ...props }: DrawerTitleProps) {
   return (
-    <h2 className={cn("text-lg font-semibold text-slate-900 dark:text-white pr-8", className)} {...props}>
+    <h2
+      className={cn("pr-8 text-lg font-semibold text-slate-900 dark:text-white", className)}
+      {...props}
+    >
       {children}
     </h2>
   );
-}
+};
 
-Drawer.Description = function DrawerDescription({ children, className, ...props }: DrawerDescriptionProps) {
+Drawer.Description = function DrawerDescription({
+  children,
+  className,
+  ...props
+}: DrawerDescriptionProps) {
   return (
-    <p className={cn("mt-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed", className)} {...props}>
+    <p
+      className={cn("mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400", className)}
+      {...props}
+    >
       {children}
     </p>
   );
-}
+};
 
 Drawer.Content = function DrawerContent({ children, className, ...props }: DrawerContentProps) {
   return (
@@ -4037,38 +7401,82 @@ Drawer.Content = function DrawerContent({ children, className, ...props }: Drawe
       {children}
     </div>
   );
-}
+};
 
 Drawer.Footer = function DrawerFooter({ children, className, ...props }: DrawerFooterProps) {
   return (
-    <div className={cn("px-6 py-4 border-t border-slate-100 dark:border-[#1f2937] flex items-center justify-end gap-3 shrink-0", className)} {...props}>
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-6 py-4 dark:border-[#1f2937]",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </div>
   );
-}
+};
 
 // ─── Drawer ───────────────────────────────────────────────────────────────────
 
-export function Drawer({ open, onClose, side = "right", size = "md", children, className }: DrawerProps) {
+export function Drawer({
+  open,
+  onClose,
+  side = "right",
+  size = "md",
+  closeDisabled = false,
+  children,
+  className,
+}: DrawerProps) {
   const { mounted, visible } = useAnimatedMount(open, 300);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Freeze children snapshot while open so exit animations never flash empty content
+  const [frozenChildren, setFrozenChildren] = useState<ReactNode>(children);
+  if (open && !Object.is(frozenChildren, children)) {
+    setFrozenChildren(children);
+  }
+  const activeChildren = open ? children : frozenChildren;
+
+  // Ref-counted body scroll lock
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Escape key & focus trap
   useEffect(() => {
     if (!open) return;
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (!closeDisabled) {
+          e.stopPropagation();
+          onClose();
+        }
+        return;
+      }
+
       if (e.key === "Tab" && panelRef.current) {
         const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
         );
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        const isInside = active ? panelRef.current.contains(active) : false;
+
+        if (!isInside) {
+          e.preventDefault();
+          first?.focus();
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first?.focus();
         }
@@ -4076,27 +7484,30 @@ export function Drawer({ open, onClose, side = "right", size = "md", children, c
     };
 
     document.addEventListener("keydown", handleKey);
-    document.body.style.overflow = "hidden";
-
     return () => {
       document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = "";
     };
-  }, [open, onClose]);
+  }, [open, closeDisabled, onClose]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
   const { panel, hidden } = SIDE_CLASSES[side];
 
   const drawer = (
-    <div className="fixed inset-0 z-50 flex">
+    <div
+      aria-hidden={!open || undefined}
+      className={cn("fixed inset-0 z-50 flex", !open && "pointer-events-none")}
+    >
       {/* Backdrop */}
       <div
+        aria-hidden="true"
         className={cn(
           "absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-300",
-          visible ? "opacity-100" : "opacity-0"
+          visible ? "opacity-100" : "pointer-events-none opacity-0",
         )}
-        onClick={onClose}
+        onClick={() => {
+          if (!closeDisabled) onClose();
+        }}
       />
 
       {/* Panel */}
@@ -4104,30 +7515,45 @@ export function Drawer({ open, onClose, side = "right", size = "md", children, c
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
         className={cn(
-          "absolute flex flex-col h-full bg-white dark:bg-[#161b22]",
+          "absolute flex h-full flex-col bg-white dark:bg-[#161b22]",
           "border-slate-200 dark:border-[#1f2937]",
           side === "right" ? "border-l" : "border-r",
           "shadow-2xl shadow-black/20",
           "transition-transform duration-300 ease-in-out",
-          visible ? "translate-x-0" : hidden,
+          visible ? "translate-x-0" : ["pointer-events-none", hidden],
           SIZE_CLASSES[size],
           panel,
-          className
+          className,
         )}
       >
         {/* Close button */}
         <button
-          onClick={onClose}
-          className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1f2937] hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+          type="button"
+          disabled={closeDisabled}
+          onClick={() => {
+            if (!closeDisabled) onClose();
+          }}
+          className={cn(
+            "absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 transition-colors",
+            "hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            "disabled:cursor-not-allowed disabled:opacity-50",
+          )}
           aria-label="Close drawer"
         >
-          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
-            <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M12 4L4 12M4 4l8 8"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
 
-        {children}
+        {activeChildren}
       </div>
     </div>
   );
@@ -4295,6 +7721,1269 @@ DropdownMenu.Item = function DropdownMenuItem({ inset = false, onSelect, onClick
     />
   );
 }`,
+  "Dropzone": `"use client";
+/* eslint-disable @next/next/no-img-element */
+
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type DragEvent,
+  type HTMLAttributes,
+  type KeyboardEvent,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type DropzoneSize = "sm" | "md" | "lg";
+
+export interface DropzoneProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onError"> {
+  label?: string;
+  description?: string;
+  hint?: string;
+  error?: string;
+  size?: DropzoneSize;
+  accept?: string;
+  maxSizeBytes?: number;
+  multiple?: boolean;
+  disabled?: boolean;
+  isUploading?: boolean;
+  progress?: number;
+  previewUrl?: string | null;
+  value?: File[];
+  onFilesSelect?: (files: File[]) => void;
+  onRemove?: () => void;
+  onError?: (message: string) => void;
+  compact?: boolean;
+}
+
+const SIZE_CLASSES: Record<
+  DropzoneSize,
+  {
+    verticalPadding: string;
+    compactPadding: string;
+    iconWrap: string;
+    icon: string;
+    title: string;
+    meta: string;
+    preview: string;
+    cardPadding: string;
+  }
+> = {
+  sm: {
+    verticalPadding: "px-4 py-4",
+    compactPadding: "px-3.5 py-2.5",
+    iconWrap: "h-9 w-9",
+    icon: "h-4 w-4",
+    title: "text-xs",
+    meta: "text-[11px]",
+    preview: "h-28",
+    cardPadding: "p-3",
+  },
+  md: {
+    verticalPadding: "px-5 py-8",
+    compactPadding: "px-4 py-3.5",
+    iconWrap: "h-11 w-11",
+    icon: "h-5 w-5",
+    title: "text-sm",
+    meta: "text-xs",
+    preview: "h-44",
+    cardPadding: "p-3.5",
+  },
+  lg: {
+    verticalPadding: "px-6 py-12",
+    compactPadding: "px-5 py-5",
+    iconWrap: "h-14 w-14",
+    icon: "h-6 w-6",
+    title: "text-base",
+    meta: "text-sm",
+    preview: "h-60",
+    cardPadding: "p-4",
+  },
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return \`\${bytes} B\`;
+  if (bytes < 1024 * 1024) {
+    return \`\${(bytes / 1024).toFixed(1).replace(/\\.0$/, "")} KB\`;
+  }
+  return \`\${(bytes / (1024 * 1024)).toFixed(1).replace(/\\.0$/, "")} MB\`;
+}
+
+function matchesAcceptToken(file: File, token: string): boolean {
+  const normalized = token.trim().toLowerCase();
+  if (!normalized) return true;
+
+  const fileType = file.type.toLowerCase();
+  const fileName = file.name.toLowerCase();
+
+  if (normalized.startsWith(".")) {
+    return fileName.endsWith(normalized);
+  }
+  if (normalized.endsWith("/*")) {
+    const baseMime = normalized.slice(0, -1); // e.g. "image/"
+    return fileType.startsWith(baseMime);
+  }
+  return fileType === normalized;
+}
+
+function isFileAccepted(file: File, accept?: string): boolean {
+  if (!accept?.trim()) return true;
+  const tokens = accept.split(",");
+  return tokens.some((token) => matchesAcceptToken(file, token));
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const Dropzone = forwardRef<HTMLDivElement, DropzoneProps>(
+  function DropzoneRoot(
+    {
+      label,
+      description,
+      hint,
+      error,
+      size,
+      accept,
+      maxSizeBytes,
+      multiple = false,
+      disabled = false,
+      isUploading = false,
+      progress,
+      previewUrl,
+      value,
+      onFilesSelect,
+      onRemove,
+      onError,
+      compact = false,
+      className,
+      id,
+      ...props
+    },
+    ref,
+  ) {
+    const generatedId = useId();
+    const inputId = id ?? generatedId;
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const objectUrlRef = useRef<string | null>(null);
+
+    const [isDragging, setIsDragging] = useState(false);
+    const [internalFiles, setInternalFiles] = useState<File[]>([]);
+    const [localObjectUrl, setLocalObjectUrl] = useState<string | null>(null);
+    const [internalError, setInternalError] = useState<string | null>(null);
+
+    const revokeCurrentObjectUrl = useCallback(() => {
+      if (
+        objectUrlRef.current &&
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+      objectUrlRef.current = null;
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        revokeCurrentObjectUrl();
+      };
+    }, [revokeCurrentObjectUrl]);
+
+    const processIncomingFiles = useCallback(
+      (rawFiles: File[]) => {
+        if (disabled || isUploading || rawFiles.length === 0) return;
+
+        const candidates = multiple ? rawFiles : rawFiles.slice(0, 1);
+
+        for (const file of candidates) {
+          if (!isFileAccepted(file, accept)) {
+            const msg = \`File "\${file.name}" is not an accepted format (\${accept}).\`;
+            setInternalError(msg);
+            onError?.(msg);
+            return;
+          }
+          if (maxSizeBytes !== undefined && file.size > maxSizeBytes) {
+            const msg = \`File "\${file.name}" exceeds the \${formatFileSize(maxSizeBytes)} size limit.\`;
+            setInternalError(msg);
+            onError?.(msg);
+            return;
+          }
+        }
+
+        setInternalError(null);
+        setInternalFiles(candidates);
+
+        const firstFile = candidates[0];
+        if (
+          previewUrl === undefined &&
+          firstFile?.type.startsWith("image/") &&
+          typeof URL !== "undefined" &&
+          typeof URL.createObjectURL === "function"
+        ) {
+          revokeCurrentObjectUrl();
+          const nextUrl = URL.createObjectURL(firstFile);
+          objectUrlRef.current = nextUrl;
+          setLocalObjectUrl(nextUrl);
+        } else if (previewUrl === undefined) {
+          revokeCurrentObjectUrl();
+          setLocalObjectUrl(null);
+        }
+
+        onFilesSelect?.(candidates);
+      },
+      [
+        disabled,
+        isUploading,
+        multiple,
+        accept,
+        maxSizeBytes,
+        previewUrl,
+        onError,
+        onFilesSelect,
+        revokeCurrentObjectUrl,
+      ],
+    );
+
+    const openFileDialog = useCallback(() => {
+      if (disabled || isUploading) return;
+      fileInputRef.current?.click();
+    }, [disabled, isUploading]);
+
+    const handleRemove = useCallback(() => {
+      if (disabled || isUploading) return;
+      revokeCurrentObjectUrl();
+      setLocalObjectUrl(null);
+      setInternalFiles([]);
+      setInternalError(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      onRemove?.();
+    }, [disabled, isUploading, revokeCurrentObjectUrl, onRemove]);
+
+    const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!disabled && !isUploading) {
+        setIsDragging(true);
+      }
+    };
+
+    const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const related = event.relatedTarget as Node | null;
+      if (!related || !event.currentTarget.contains(related)) {
+        setIsDragging(false);
+      }
+    };
+
+    const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setIsDragging(false);
+      if (disabled || isUploading) return;
+      const dropped = Array.from(event.dataTransfer.files);
+      processIncomingFiles(dropped);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (disabled || isUploading) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openFileDialog();
+      }
+    };
+
+    const effectiveSize: DropzoneSize = size ?? (compact ? "sm" : "md");
+    const sz = SIZE_CLASSES[effectiveSize];
+    const activeFiles = value ?? internalFiles;
+    const activePreviewUrl =
+      previewUrl !== undefined ? previewUrl : localObjectUrl;
+    const hasSelection = Boolean(activePreviewUrl) || activeFiles.length > 0;
+    const activeError = error ?? internalError;
+    const clampedProgress =
+      progress !== undefined
+        ? Math.min(100, Math.max(0, Math.round(progress)))
+        : undefined;
+
+    return (
+      <div
+        ref={ref}
+        className={cn("flex flex-col gap-1.5", className)}
+        {...props}
+      >
+        {label && (
+          <label
+            htmlFor={inputId}
+            className={cn(
+              "text-sm font-medium text-slate-700 dark:text-slate-300",
+              disabled && "opacity-50",
+            )}
+          >
+            {label}
+          </label>
+        )}
+
+        <input
+          ref={fileInputRef}
+          id={inputId}
+          type="file"
+          accept={accept}
+          multiple={multiple}
+          disabled={disabled || isUploading}
+          tabIndex={-1}
+          className="sr-only"
+          onChange={(event) => {
+            const picked = event.target.files
+              ? Array.from(event.target.files)
+              : [];
+            processIncomingFiles(picked);
+            event.target.value = "";
+          }}
+        />
+
+        {hasSelection ? (
+          /* ── Selected Preview Card ── */
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={cn(
+              "overflow-hidden rounded-xl border border-slate-200 bg-white transition-all dark:border-[#1f2937] dark:bg-[#161b22]",
+              sz.cardPadding,
+              isDragging && "border-primary bg-primary/5 ring-2 ring-primary/20",
+              activeError && "border-red-400 dark:border-red-500",
+              disabled && "opacity-60",
+            )}
+          >
+            {activePreviewUrl ? (
+              <div
+                className={cn(
+                  "relative w-full overflow-hidden rounded-lg border border-slate-100 bg-slate-50 dark:border-[#1f2937] dark:bg-[#0d1117]",
+                  sz.preview,
+                )}
+              >
+                <img
+                  src={activePreviewUrl}
+                  alt={activeFiles[0]?.name ?? label ?? "Uploaded preview"}
+                  className="h-full w-full object-cover"
+                />
+
+                {isUploading && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/60 p-4 text-white backdrop-blur-[1px]">
+                    <svg
+                      className="h-6 w-6 animate-spin text-white"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                      />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                      />
+                    </svg>
+                    <span className="text-xs font-semibold">
+                      {clampedProgress !== undefined
+                        ? \`Uploading \${clampedProgress}%\`
+                        : "Uploading..."}
+                    </span>
+                    {clampedProgress !== undefined && (
+                      <div
+                        role="progressbar"
+                        aria-label="Upload progress"
+                        aria-valuenow={clampedProgress}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="h-1.5 w-36 overflow-hidden rounded-full bg-white/25"
+                      >
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-200"
+                          style={{ width: \`\${clampedProgress}%\` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Non-Image File List */
+              <div className="space-y-2">
+                {activeFiles.map((file, idx) => (
+                  <div
+                    key={\`\${file.name}-\${idx}\`}
+                    className="flex items-center gap-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5 dark:border-[#1f2937] dark:bg-[#0d1117]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary dark:bg-primary/20">
+                      <svg
+                        className="h-4.5 w-4.5"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M4 2H9.5L12.5 5V13C12.5 13.5523 12.0523 14 11.5 14H4C3.44772 14 3 13.5523 3 13V3C3 2.44772 3.44772 2 4 2Z"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d="M9.25 2V5.25H12.5"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                        {file.name}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {formatFileSize(file.size)}
+                      </p>
+                    </div>
+                    {isUploading && (
+                      <svg
+                        className="h-4 w-4 shrink-0 animate-spin text-primary"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        />
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                        />
+                      </svg>
+                    )}
+                  </div>
+                ))}
+
+                {isUploading && clampedProgress !== undefined && (
+                  <div
+                    role="progressbar"
+                    aria-label="Upload progress"
+                    aria-valuenow={clampedProgress}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2937]"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-200"
+                      style={{ width: \`\${clampedProgress}%\` }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Action Toolbar */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                {activePreviewUrl && activeFiles[0] && (
+                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      {activeFiles[0].name}
+                    </span>{" "}
+                    · {formatFileSize(activeFiles[0].size)}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={disabled || isUploading}
+                  onClick={openFileDialog}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors",
+                    "hover:bg-slate-50 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-200 dark:hover:bg-[#1f2937]",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    "disabled:cursor-not-allowed disabled:opacity-50",
+                  )}
+                >
+                  Replace
+                </button>
+
+                <button
+                  type="button"
+                  disabled={disabled || isUploading}
+                  onClick={handleRemove}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-1.5 text-xs font-semibold text-red-600 transition-colors",
+                    "hover:bg-red-100/80 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-400 dark:hover:bg-red-950/50",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-400/40",
+                    "disabled:cursor-not-allowed disabled:opacity-50",
+                  )}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* ── Empty Dropzone Trigger ── */
+          <div
+            role="button"
+            tabIndex={disabled ? -1 : 0}
+            aria-label={label ?? "Upload file"}
+            aria-disabled={disabled || isUploading || undefined}
+            onClick={openFileDialog}
+            onKeyDown={handleKeyDown}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={cn(
+              "group relative flex rounded-xl border-2 border-dashed transition-all outline-hidden",
+              "focus-visible:ring-2 focus-visible:ring-primary/40",
+              compact
+                ? cn("flex-row items-center gap-3.5 text-left", sz.compactPadding)
+                : cn("flex-col items-center justify-center text-center", sz.verticalPadding),
+              !isDragging &&
+                !activeError &&
+                "border-slate-200 bg-slate-50/70 hover:border-primary/60 hover:bg-primary/5 dark:border-[#1f2937] dark:bg-[#0d1117]/70 dark:hover:border-primary/60 dark:hover:bg-primary/10",
+              isDragging &&
+                "border-primary bg-primary/5 ring-2 ring-primary/20 dark:border-primary dark:bg-primary/10",
+              activeError &&
+                "border-red-400 bg-red-50/30 dark:border-red-500 dark:bg-red-950/20",
+              disabled || isUploading
+                ? "cursor-not-allowed opacity-60"
+                : "cursor-pointer",
+            )}
+          >
+            <div
+              className={cn(
+                "flex shrink-0 items-center justify-center rounded-full bg-white text-primary shadow-2xs ring-1 ring-slate-200/80 transition-transform group-hover:scale-105 dark:bg-[#161b22] dark:ring-[#1f2937]",
+                sz.iconWrap,
+                !compact && "mb-3",
+              )}
+            >
+              {isUploading ? (
+                <svg
+                  className={cn("animate-spin text-primary", sz.icon)}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                  />
+                </svg>
+              ) : (
+                <svg
+                  className={sz.icon}
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M10 13V4M10 4L6.5 7.5M10 4L13.5 7.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M3.5 13.5V14.5C3.5 15.6046 4.39543 16.5 5.5 16.5H14.5C15.6046 16.5 16.5 15.6046 16.5 14.5V13.5"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <p className={cn("font-semibold text-slate-900 dark:text-white", sz.title)}>
+                {isUploading ? (
+                  clampedProgress !== undefined ? (
+                    \`Uploading \${clampedProgress}%...\`
+                  ) : (
+                    "Uploading..."
+                  )
+                ) : (
+                  <>
+                    <span className="text-primary">Click to upload</span> or drag
+                    and drop
+                  </>
+                )}
+              </p>
+              {(accept ?? maxSizeBytes !== undefined) && (
+                <p className={cn("mt-1 text-slate-500 dark:text-slate-400", sz.meta)}>
+                  {[
+                    accept ? accept.replace(/,/g, ", ") : null,
+                    maxSizeBytes !== undefined
+                      ? \`Max \${formatFileSize(maxSizeBytes)}\`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              )}
+            </div>
+
+            {isUploading && clampedProgress !== undefined && (
+              <div
+                role="progressbar"
+                aria-label="Upload progress"
+                aria-valuenow={clampedProgress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="mt-3 h-1.5 w-44 overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2937]"
+              >
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  style={{ width: \`\${clampedProgress}%\` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {description && !activeError && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        )}
+        {hint && !activeError && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">{hint}</p>
+        )}
+        {activeError && (
+          <p role="alert" className="text-xs text-red-500 dark:text-red-400">
+            {activeError}
+          </p>
+        )}
+      </div>
+    );
+  },
+);`,
+  "EventCalendar": `"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type CalendarEventColor =
+  | "primary"
+  | "success"
+  | "warning"
+  | "error"
+  | "info"
+  | "neutral";
+
+export type EventCalendarSize = "sm" | "md" | "lg";
+export type EventCalendarWeekStartsOn = 0 | 1;
+
+export interface CalendarEvent {
+  id: string;
+  date: Date | string;
+  title: string;
+  color?: CalendarEventColor;
+  time?: string;
+  badge?: string;
+}
+
+export interface EventCalendarProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
+  month?: Date;
+  defaultMonth?: Date;
+  onMonthChange?: (month: Date) => void;
+  events: CalendarEvent[];
+  onEventClick?: (event: CalendarEvent) => void;
+  onDayClick?: (date: Date) => void;
+  renderEvent?: (event: CalendarEvent) => ReactNode;
+  weekStartsOn?: EventCalendarWeekStartsOn;
+  maxEventsPerDay?: number;
+  size?: EventCalendarSize;
+  highlightToday?: boolean;
+}
+
+// ─── Constants & Style Maps ───────────────────────────────────────────────────
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+const WEEKDAYS_SUNDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const WEEKDAYS_MONDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+
+const EVENT_COLOR_CLASSES: Record<
+  CalendarEventColor,
+  { pill: string; dot: string }
+> = {
+  primary: {
+    pill: "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15 dark:border-primary/35 dark:bg-primary/15 dark:text-primary",
+    dot: "bg-primary",
+  },
+  success: {
+    pill: "border-emerald-500/25 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/60",
+    dot: "bg-emerald-500",
+  },
+  warning: {
+    pill: "border-amber-500/25 bg-amber-50 text-amber-700 hover:bg-amber-100/80 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/60",
+    dot: "bg-amber-500",
+  },
+  error: {
+    pill: "border-red-500/25 bg-red-50 text-red-700 hover:bg-red-100/80 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/60",
+    dot: "bg-red-500",
+  },
+  info: {
+    pill: "border-sky-500/25 bg-sky-50 text-sky-700 hover:bg-sky-100/80 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-950/60",
+    dot: "bg-sky-500",
+  },
+  neutral: {
+    pill: "border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/80 dark:border-[#1f2937] dark:bg-[#1f2937] dark:text-slate-300 dark:hover:bg-slate-800",
+    dot: "bg-slate-400 dark:bg-slate-500",
+  },
+};
+
+const SIZE_CLASSES: Record<
+  EventCalendarSize,
+  {
+    headerTitle: string;
+    cellMinHeight: string;
+    cellPadding: string;
+    dayNumber: string;
+    pillText: string;
+  }
+> = {
+  sm: {
+    headerTitle: "text-base",
+    cellMinHeight: "min-h-22",
+    cellPadding: "p-1.5",
+    dayNumber: "text-[11px]",
+    pillText: "text-[10px] px-1.5 py-0.5",
+  },
+  md: {
+    headerTitle: "text-lg",
+    cellMinHeight: "min-h-28",
+    cellPadding: "p-2",
+    dayNumber: "text-xs",
+    pillText: "text-[11px] px-1.5 py-1",
+  },
+  lg: {
+    headerTitle: "text-xl",
+    cellMinHeight: "min-h-36",
+    cellPadding: "p-2.5",
+    dayNumber: "text-sm",
+    pillText: "text-xs px-2 py-1",
+  },
+};
+
+// ─── Date Helpers ─────────────────────────────────────────────────────────────
+
+function parseEventDate(value: Date | string): Date | null {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  const dateOnlyMatch = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(value.trim());
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]) - 1;
+    const day = Number(dateOnlyMatch[3]);
+    return new Date(year, month, day);
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return \`\${y}-\${m}-\${d}\`;
+}
+
+function startOfMonthDate(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+// ─── Icons ────────────────────────────────────────────────────────────────────
+
+function ChevronLeftIcon() {
+  return (
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 12L6 8l4-4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M6 12l4-4-4-4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 4l8 8M12 4l-8 8"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function EventCalendar({
+  month: controlledMonth,
+  defaultMonth,
+  onMonthChange,
+  events,
+  onEventClick,
+  onDayClick,
+  renderEvent,
+  weekStartsOn = 0,
+  maxEventsPerDay = 3,
+  size = "md",
+  highlightToday = true,
+  className,
+  ...props
+}: EventCalendarProps) {
+  const [uncontrolledMonth, setUncontrolledMonth] = useState<Date>(() =>
+    startOfMonthDate(defaultMonth ?? new Date()),
+  );
+  const [expandedDayKey, setExpandedDayKey] = useState<string | null>(null);
+
+  const activeMonth = useMemo(
+    () =>
+      controlledMonth
+        ? startOfMonthDate(controlledMonth)
+        : uncontrolledMonth,
+    [controlledMonth, uncontrolledMonth],
+  );
+
+  const setMonth = useCallback(
+    (next: Date) => {
+      const normalized = startOfMonthDate(next);
+      setExpandedDayKey(null);
+      if (!controlledMonth) {
+        setUncontrolledMonth(normalized);
+      }
+      onMonthChange?.(normalized);
+    },
+    [controlledMonth, onMonthChange],
+  );
+
+  useEffect(() => {
+    if (!expandedDayKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setExpandedDayKey(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expandedDayKey]);
+
+  const year = activeMonth.getFullYear();
+  const monthIndex = activeMonth.getMonth();
+
+  const weekdayLabels =
+    weekStartsOn === 1 ? WEEKDAYS_MONDAY : WEEKDAYS_SUNDAY;
+
+  const calendarCells = useMemo(() => {
+    const firstDayOfMonth = new Date(year, monthIndex, 1);
+    const lastDayOfMonth = new Date(year, monthIndex + 1, 0);
+    const rawDay = firstDayOfMonth.getDay();
+    const leadingDays =
+      weekStartsOn === 1 ? (rawDay === 0 ? 6 : rawDay - 1) : rawDay;
+
+    const daysInMonth = lastDayOfMonth.getDate();
+    const daysInPrevMonth = new Date(year, monthIndex, 0).getDate();
+
+    const cells: Array<{ date: Date; isCurrentMonth: boolean; key: string }> =
+      [];
+
+    for (let i = leadingDays - 1; i >= 0; i--) {
+      const d = new Date(year, monthIndex - 1, daysInPrevMonth - i);
+      cells.push({
+        date: d,
+        isCurrentMonth: false,
+        key: formatDateKey(d),
+      });
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(year, monthIndex, day);
+      cells.push({
+        date: d,
+        isCurrentMonth: true,
+        key: formatDateKey(d),
+      });
+    }
+
+    const totalCells = cells.length <= 35 ? 35 : 42;
+    const trailingDays = totalCells - cells.length;
+    for (let day = 1; day <= trailingDays; day++) {
+      const d = new Date(year, monthIndex + 1, day);
+      cells.push({
+        date: d,
+        isCurrentMonth: false,
+        key: formatDateKey(d),
+      });
+    }
+
+    return cells;
+  }, [monthIndex, weekStartsOn, year]);
+
+  const eventsByDate = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    for (const event of events) {
+      const parsed = parseEventDate(event.date);
+      if (!parsed) continue;
+      const key = formatDateKey(parsed);
+      const list = map.get(key) ?? [];
+      list.push(event);
+      map.set(key, list);
+    }
+    return map;
+  }, [events]);
+
+  const monthEventCount = useMemo(() => {
+    let count = 0;
+    for (const event of events) {
+      const parsed = parseEventDate(event.date);
+      if (
+        parsed?.getFullYear() === year &&
+        parsed.getMonth() === monthIndex
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [events, monthIndex, year]);
+
+  const todayKey = useMemo(() => formatDateKey(new Date()), []);
+  const tokens = SIZE_CLASSES[size];
+
+  const renderEventPill = (event: CalendarEvent) => {
+    if (renderEvent) {
+      return (
+        <div
+          key={event.id}
+          onClick={(e) => {
+            e.stopPropagation();
+            onEventClick?.(event);
+          }}
+        >
+          {renderEvent(event)}
+        </div>
+      );
+    }
+
+    const palette = EVENT_COLOR_CLASSES[event.color ?? "primary"];
+
+    return (
+      <button
+        key={event.id}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onEventClick?.(event);
+        }}
+        className={cn(
+          "flex w-full items-center gap-1.5 rounded-md border text-left transition-colors",
+          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+          tokens.pillText,
+          palette.pill,
+        )}
+      >
+        <span
+          className={cn("h-1.5 w-1.5 shrink-0 rounded-full", palette.dot)}
+          aria-hidden="true"
+        />
+        {event.time && (
+          <span className="shrink-0 font-mono text-[10px] opacity-75">
+            {event.time}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {event.title}
+        </span>
+        {event.badge && (
+          <span className="shrink-0 rounded bg-black/5 px-1 py-0.25 text-[9px] font-semibold uppercase dark:bg-white/10">
+            {event.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div
+      role="region"
+      aria-label={\`\${MONTH_NAMES[monthIndex]} \${year} event calendar\`}
+      {...props}
+      className={cn(
+        "flex w-full flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs select-none dark:border-[#1f2937] dark:bg-[#161b22]",
+        className,
+      )}
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3 dark:border-[#1f2937]">
+        <div className="flex items-center gap-2.5">
+          <h2
+            className={cn(
+              "font-bold tracking-tight text-slate-900 dark:text-white",
+              tokens.headerTitle,
+            )}
+          >
+            {MONTH_NAMES[monthIndex]} {year}
+          </h2>
+          <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-300">
+            {monthEventCount} {monthEventCount === 1 ? "event" : "events"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMonth(new Date())}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            Today
+          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous month"
+              onClick={() => setMonth(new Date(year, monthIndex - 1, 1))}
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <ChevronLeftIcon />
+            </button>
+            <button
+              type="button"
+              aria-label="Next month"
+              onClick={() => setMonth(new Date(year, monthIndex + 1, 1))}
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <ChevronRightIcon />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Scrollable 7-column Grid */}
+      <div className="overflow-x-auto pb-1">
+        <div className="min-w-[600px]">
+          {/* Weekday Header */}
+          <div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {weekdayLabels.map((label) => (
+              <div key={label} className="py-1">
+                {label}
+              </div>
+            ))}
+          </div>
+
+          {/* Days Grid */}
+          <div role="grid" className="grid grid-cols-7 gap-1.5">
+            {calendarCells.map((cell) => {
+              const dayEvents = eventsByDate.get(cell.key) ?? [];
+              const isToday = highlightToday && cell.key === todayKey;
+              const visibleEvents = dayEvents.slice(0, maxEventsPerDay);
+              const overflowCount = Math.max(
+                0,
+                dayEvents.length - visibleEvents.length,
+              );
+              const isExpanded = expandedDayKey === cell.key;
+
+              return (
+                <div
+                  key={cell.key}
+                  role="gridcell"
+                  data-date={cell.key}
+                  onClick={onDayClick ? () => onDayClick(cell.date) : undefined}
+                  className={cn(
+                    "relative flex flex-col rounded-xl border transition-colors",
+                    tokens.cellMinHeight,
+                    tokens.cellPadding,
+                    onDayClick && "cursor-pointer",
+                    isToday
+                      ? "border-primary/60 bg-primary/5 ring-1 ring-primary/25 dark:bg-primary/10"
+                      : cell.isCurrentMonth
+                        ? "border-slate-200/90 bg-white hover:border-slate-300 dark:border-[#1f2937] dark:bg-[#0d1117] dark:hover:border-slate-700"
+                        : "border-slate-100 bg-slate-50/70 opacity-50 dark:border-[#1f2937]/60 dark:bg-[#0d1117]/40",
+                  )}
+                >
+                  {/* Day Number Header */}
+                  <div className="mb-1.5 flex items-center justify-between gap-1">
+                    {onDayClick ? (
+                      <button
+                        type="button"
+                        aria-label={\`Select \${cell.key}\`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDayClick(cell.date);
+                        }}
+                        className={cn(
+                          "flex h-6 w-6 items-center justify-center rounded-full font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                          tokens.dayNumber,
+                          isToday
+                            ? "bg-primary text-white"
+                            : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                        )}
+                      >
+                        {cell.date.getDate()}
+                      </button>
+                    ) : (
+                      <span
+                        className={cn(
+                          "flex h-6 w-6 items-center justify-center rounded-full font-semibold",
+                          tokens.dayNumber,
+                          isToday
+                            ? "bg-primary text-white"
+                            : "text-slate-700 dark:text-slate-300",
+                        )}
+                      >
+                        {cell.date.getDate()}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Events List */}
+                  <div className="flex flex-1 flex-col gap-1">
+                    {visibleEvents.map((event) => renderEventPill(event))}
+
+                    {overflowCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpandedDayKey((prev) =>
+                            prev === cell.key ? null : cell.key,
+                          );
+                        }}
+                        className="mt-auto rounded-md px-1.5 py-0.5 text-left text-[11px] font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        +{overflowCount} more
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Overflow Popover */}
+                  {isExpanded && (
+                    <div
+                      role="dialog"
+                      aria-label={\`Events for \${cell.key}\`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute top-1 right-1 left-1 z-30 flex flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg dark:border-[#1f2937] dark:bg-[#161b22]"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 dark:border-[#1f2937]">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {(MONTH_NAMES[cell.date.getMonth()] ?? "").slice(0, 3)}{" "}
+                          {cell.date.getDate()}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Close day events"
+                          onClick={() => setExpandedDayKey(null)}
+                          className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-[#1f2937] dark:hover:text-slate-200"
+                        >
+                          <CloseIcon />
+                        </button>
+                      </div>
+                      <div className="flex max-h-44 flex-col gap-1 overflow-y-auto">
+                        {dayEvents.map((event) => renderEventPill(event))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}`,
   "Field": `import {
   cloneElement,
   forwardRef,
@@ -4381,6 +9070,347 @@ export const Field = forwardRef<HTMLDivElement, FieldProps>(function FieldRoot(
     </div>
   );
 });`,
+  "Filmstrip": `"use client";
+/* eslint-disable @next/next/no-img-element */
+
+import {
+  useCallback,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type FilmstripAspectRatio = "16/9" | "9/16" | "1/1" | "4/5";
+export type FilmstripSize = "sm" | "md" | "lg";
+export type FilmstripOrientation = "horizontal" | "vertical";
+
+export interface FilmstripItem {
+  id: string;
+  label?: string;
+  thumbnail?: ReactNode | string;
+  badge?: string;
+  disabled?: boolean;
+}
+
+export interface FilmstripProps {
+  items: FilmstripItem[];
+  activeId?: string;
+  defaultActiveId?: string;
+  onSelect?: (id: string) => void;
+  onReorder?: (fromIndex: number, toIndex: number) => void;
+  onAdd?: () => void;
+  onRemove?: (id: string) => void;
+  aspectRatio?: FilmstripAspectRatio;
+  size?: FilmstripSize;
+  orientation?: FilmstripOrientation;
+  className?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const ASPECT_CLASSES: Record<FilmstripAspectRatio, string> = {
+  "16/9": "aspect-video",
+  "9/16": "aspect-[9/16]",
+  "1/1": "aspect-square",
+  "4/5": "aspect-[4/5]",
+};
+
+const HORIZONTAL_WIDTH_CLASSES: Record<FilmstripSize, string> = {
+  sm: "w-24",
+  md: "w-32",
+  lg: "w-44",
+};
+
+const VERTICAL_WIDTH_CLASSES: Record<FilmstripSize, string> = {
+  sm: "w-28",
+  md: "w-36",
+  lg: "w-48",
+};
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function Filmstrip({
+  items,
+  activeId,
+  defaultActiveId,
+  onSelect,
+  onReorder,
+  onAdd,
+  onRemove,
+  aspectRatio = "16/9",
+  size = "md",
+  orientation = "horizontal",
+  className,
+}: FilmstripProps) {
+  const isControlled = activeId !== undefined;
+  const firstEnabledId = items.find((item) => !item.disabled)?.id;
+  const [internalActiveId, setInternalActiveId] = useState<string | undefined>(
+    defaultActiveId ?? firstEnabledId,
+  );
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const currentActiveId = isControlled ? activeId : internalActiveId;
+  const isHorizontal = orientation === "horizontal";
+  const tileWidthClass = isHorizontal
+    ? HORIZONTAL_WIDTH_CLASSES[size]
+    : VERTICAL_WIDTH_CLASSES[size];
+
+  const selectItem = useCallback(
+    (item: FilmstripItem) => {
+      if (item.disabled) return;
+      if (!isControlled) {
+        setInternalActiveId(item.id);
+      }
+      onSelect?.(item.id);
+    },
+    [isControlled, onSelect],
+  );
+
+  const moveSelection = useCallback(
+    (currentIndex: number, direction: -1 | 1) => {
+      if (items.length === 0) return;
+      for (let step = 1; step <= items.length; step++) {
+        const candidateIndex =
+          (currentIndex + direction * step + items.length) % items.length;
+        const candidate = items[candidateIndex];
+        if (candidate && !candidate.disabled) {
+          selectItem(candidate);
+          itemRefs.current[candidateIndex]?.focus();
+          return;
+        }
+      }
+    },
+    [items, selectItem],
+  );
+
+  const handleItemKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const prevKey = isHorizontal ? "ArrowLeft" : "ArrowUp";
+    const nextKey = isHorizontal ? "ArrowRight" : "ArrowDown";
+
+    if (event.key === nextKey) {
+      event.preventDefault();
+      moveSelection(index, 1);
+    } else if (event.key === prevKey) {
+      event.preventDefault();
+      moveSelection(index, -1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      const first = items.findIndex((item) => !item.disabled);
+      if (first >= 0 && items[first]) {
+        selectItem(items[first]);
+        itemRefs.current[first]?.focus();
+      }
+    } else if (event.key === "End") {
+      event.preventDefault();
+      for (let i = items.length - 1; i >= 0; i--) {
+        const candidate = items[i];
+        if (candidate && !candidate.disabled) {
+          selectItem(candidate);
+          itemRefs.current[i]?.focus();
+          break;
+        }
+      }
+    }
+  };
+
+  const handleDragStart = (event: DragEvent<HTMLDivElement>, index: number) => {
+    if (!onReorder || items[index]?.disabled) return;
+    setDragIndex(index);
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(index));
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>, index: number) => {
+    if (!onReorder || dragIndex === null) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dragOverIndex !== index) {
+      setDragOverIndex(index);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>, targetIndex: number) => {
+    if (!onReorder) return;
+    event.preventDefault();
+    const rawFrom = event.dataTransfer.getData("text/plain");
+    const parsedFrom = rawFrom !== "" ? Number.parseInt(rawFrom, 10) : Number.NaN;
+    const fromIndex = dragIndex ?? (Number.isFinite(parsedFrom) ? parsedFrom : null);
+
+    if (fromIndex !== null && fromIndex !== targetIndex && !items[targetIndex]?.disabled) {
+      onReorder(fromIndex, targetIndex);
+    }
+    setDragIndex(null);
+    setDragOverIndex(null);
+  };
+
+  const handleDragEnd = () => {
+    setDragIndex(null);
+    setDragOverIndex(null);
+  };
+
+  return (
+    <div
+      role="listbox"
+      aria-label="Filmstrip items"
+      aria-orientation={orientation}
+      className={cn(
+        "flex gap-3 rounded-xl border border-slate-200 bg-slate-50/75 p-3 dark:border-[#1f2937] dark:bg-[#0d1117]",
+        isHorizontal
+          ? "w-full flex-row items-stretch overflow-x-auto"
+          : "max-h-[480px] w-fit flex-col overflow-y-auto",
+        className,
+      )}
+    >
+      {items.map((item, index) => {
+        const isActive = item.id === currentActiveId;
+        const isDragging = dragIndex === index;
+        const isDropTarget = dragOverIndex === index && dragIndex !== index;
+        const canDrag = Boolean(onReorder) && !item.disabled;
+
+        return (
+          <div
+            key={item.id}
+            draggable={canDrag}
+            onDragStart={(event) => handleDragStart(event, index)}
+            onDragOver={(event) => handleDragOver(event, index)}
+            onDrop={(event) => handleDrop(event, index)}
+            onDragEnd={handleDragEnd}
+            className={cn(
+              "group relative shrink-0 rounded-xl transition-all",
+              tileWidthClass,
+              isDragging && "opacity-50",
+              isDropTarget && "ring-2 ring-primary/60 ring-offset-2 dark:ring-offset-[#0d1117]",
+            )}
+          >
+            <button
+              ref={(el) => {
+                itemRefs.current[index] = el;
+              }}
+              type="button"
+              role="option"
+              aria-selected={isActive}
+              disabled={item.disabled}
+              onClick={() => selectItem(item)}
+              onKeyDown={(event) => handleItemKeyDown(event, index)}
+              className={cn(
+                "flex w-full flex-col overflow-hidden rounded-xl border text-left transition-all",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/50",
+                "disabled:cursor-not-allowed disabled:opacity-45",
+                isActive
+                  ? "border-primary bg-white ring-2 ring-primary shadow-sm dark:bg-[#161b22]"
+                  : "border-slate-200 bg-white hover:border-slate-300 dark:border-[#1f2937] dark:bg-[#161b22] dark:hover:border-slate-600",
+                canDrag && "cursor-grab active:cursor-grabbing",
+              )}
+            >
+              {/* Thumbnail Frame */}
+              <div
+                className={cn(
+                  "relative w-full overflow-hidden bg-slate-100 dark:bg-[#0d1117]",
+                  ASPECT_CLASSES[aspectRatio],
+                )}
+              >
+                {typeof item.thumbnail === "string" ? (
+                  <img
+                    src={item.thumbnail}
+                    alt={item.label ?? \`Frame \${index + 1}\`}
+                    draggable={false}
+                    className="h-full w-full object-cover"
+                  />
+                ) : item.thumbnail !== undefined ? (
+                  <div className="flex h-full w-full items-center justify-center">
+                    {item.thumbnail}
+                  </div>
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center font-mono text-xs font-semibold text-slate-400 dark:text-slate-500">
+                    #{index + 1}
+                  </div>
+                )}
+
+                {item.badge && (
+                  <span className="absolute left-1.5 top-1.5 rounded-md border border-slate-200/80 bg-white/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 shadow-xs backdrop-blur-xs dark:border-[#1f2937] dark:bg-[#161b22]/90 dark:text-slate-200">
+                    {item.badge}
+                  </span>
+                )}
+              </div>
+
+              {/* Footer Label */}
+              <div className="flex items-center justify-between gap-1.5 px-2 py-1.5">
+                <span className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                  {item.label ?? \`Frame \${index + 1}\`}
+                </span>
+                <span className="shrink-0 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+              </div>
+            </button>
+
+            {/* Optional Remove Button (Sibling to avoid nested interactive button) */}
+            {onRemove && !item.disabled && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRemove(item.id);
+                }}
+                aria-label={\`Remove \${item.label ?? item.id}\`}
+                className={cn(
+                  "absolute right-1.5 top-1.5 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full",
+                  "border border-slate-200 bg-white/90 text-slate-500 opacity-0 shadow-xs transition-opacity",
+                  "hover:border-red-300 hover:bg-red-50 hover:text-red-600",
+                  "group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/50",
+                  "dark:border-[#1f2937] dark:bg-[#161b22]/90 dark:text-slate-400 dark:hover:border-red-500/40 dark:hover:bg-red-950/60 dark:hover:text-red-400",
+                )}
+              >
+                <svg className="h-3 w-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path
+                    d="M9 3 3 9M3 3l6 6"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Optional Add Tile */}
+      {onAdd && (
+        <button
+          type="button"
+          onClick={onAdd}
+          aria-label="Add item"
+          className={cn(
+            "flex shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white/70 p-3 text-slate-500 transition-colors",
+            "hover:border-primary hover:bg-primary/5 hover:text-primary",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/50",
+            "dark:border-[#1f2937] dark:bg-[#161b22]/60 dark:text-slate-400 dark:hover:border-primary dark:hover:text-primary",
+            tileWidthClass,
+            ASPECT_CLASSES[aspectRatio],
+          )}
+        >
+          <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M10 4v12M4 10h12"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+            />
+          </svg>
+          <span className="text-xs font-medium">Add</span>
+        </button>
+      )}
+    </div>
+  );
+}`,
   "Grainient": `"use client";
 
 import { useEffect, useRef } from "react";
@@ -4852,6 +9882,286 @@ HoverCard.Content = function HoverCardContent({ children, className, ...props }:
     </div>
   );
 };`,
+  "InlineEdit": `"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type InlineEditMode = "text" | "select";
+export type InlineEditInputType = "text" | "number" | "tel" | "email" | "url";
+export type InlineEditSize = "sm" | "md" | "lg";
+
+export interface InlineEditOption {
+  label: string;
+  value: string;
+  disabled?: boolean;
+}
+
+export interface InlineEditProps {
+  value?: string;
+  defaultValue?: string;
+  onCommit?: (nextValue: string) => void;
+  onCancel?: () => void;
+  mode?: InlineEditMode;
+  inputType?: InlineEditInputType;
+  options?: InlineEditOption[];
+  placeholder?: string;
+  size?: InlineEditSize;
+  disabled?: boolean;
+  selectOnFocus?: boolean;
+  ariaLabel?: string;
+  className?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<InlineEditSize, string> = {
+  sm: "h-7 px-2 text-xs",
+  md: "h-9 px-2.5 text-sm",
+  lg: "h-10 px-3 text-base",
+};
+
+const ICON_SIZE_CLASSES: Record<InlineEditSize, string> = {
+  sm: "h-3 w-3",
+  md: "h-3.5 w-3.5",
+  lg: "h-4 w-4",
+};
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function InlineEdit({
+  value,
+  defaultValue = "",
+  onCommit,
+  onCancel,
+  mode = "text",
+  inputType = "text",
+  options = [],
+  placeholder = "Empty",
+  size = "md",
+  disabled = false,
+  selectOnFocus = true,
+  ariaLabel,
+  className,
+}: InlineEditProps) {
+  const isControlled = value !== undefined;
+  const [internalValue, setInternalValue] = useState(defaultValue);
+  const committedValue = isControlled ? value : internalValue;
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState(committedValue);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const skipBlurCommitRef = useRef(false);
+
+  // Keep draft synchronized with external value updates while idle
+  if (!isEditing && !Object.is(draft, committedValue)) {
+    setDraft(committedValue);
+  }
+
+  useEffect(() => {
+    if (!isEditing || mode !== "text") return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    if (selectOnFocus && inputType !== "number" && inputType !== "email") {
+      input.select();
+    } else if (selectOnFocus) {
+      try {
+        input.select();
+      } catch {
+        // Some input types do not support selection ranges in all browsers
+      }
+    }
+  }, [isEditing, mode, selectOnFocus, inputType]);
+
+  const startEditing = () => {
+    if (disabled) return;
+    skipBlurCommitRef.current = false;
+    setDraft(committedValue);
+    setIsEditing(true);
+  };
+
+  const commitEdit = () => {
+    const nextValue = draft;
+    skipBlurCommitRef.current = true;
+    setIsEditing(false);
+    if (nextValue !== committedValue) {
+      if (!isControlled) {
+        setInternalValue(nextValue);
+      }
+      onCommit?.(nextValue);
+    }
+  };
+
+  const cancelEdit = () => {
+    skipBlurCommitRef.current = true;
+    setDraft(committedValue);
+    setIsEditing(false);
+    onCancel?.();
+  };
+
+  if (mode === "select") {
+    const hasMatchingOption = options.some((opt) => opt.value === committedValue);
+
+    return (
+      <div className={cn("group relative inline-flex w-full items-center", className)}>
+        <select
+          value={committedValue}
+          disabled={disabled}
+          aria-label={ariaLabel ?? placeholder}
+          onChange={(event) => {
+            const nextValue = event.target.value;
+            if (nextValue !== committedValue) {
+              if (!isControlled) {
+                setInternalValue(nextValue);
+              }
+              onCommit?.(nextValue);
+            }
+          }}
+          className={cn(
+            "w-full min-w-0 appearance-none truncate rounded-lg border border-transparent bg-transparent font-normal transition-colors",
+            SIZE_CLASSES[size],
+            !disabled && "pr-8",
+            committedValue
+              ? "text-slate-900 dark:text-white"
+              : "italic text-slate-400 dark:text-slate-500",
+            !disabled && [
+              "cursor-pointer",
+              "hover:bg-slate-100 dark:hover:bg-[#1f2937]",
+              "focus:border-primary focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-primary/25",
+              "dark:focus:border-primary dark:focus:bg-[#0d1117]",
+            ],
+            disabled && "cursor-not-allowed opacity-50",
+          )}
+        >
+          {!hasMatchingOption && (
+            <option value="" disabled>
+              {placeholder}
+            </option>
+          )}
+          {options.map((option) => (
+            <option key={option.value} value={option.value} disabled={option.disabled}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+
+        {!disabled && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-2 flex items-center text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 dark:text-slate-500"
+          >
+            <svg
+              className={ICON_SIZE_CLASSES[size]}
+              viewBox="0 0 16 16"
+              fill="none"
+            >
+              <path
+                d="M4.5 6.5L8 10l3.5-3.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (isEditing) {
+    return (
+      <input
+        ref={inputRef}
+        type={inputType}
+        value={draft}
+        placeholder={placeholder}
+        disabled={disabled}
+        aria-label={ariaLabel ?? placeholder}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            return;
+          }
+          commitEdit();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitEdit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelEdit();
+          }
+        }}
+        className={cn(
+          "w-full rounded-lg border border-primary bg-white text-slate-900 outline-hidden ring-2 ring-primary/25 transition-shadow",
+          "placeholder:text-slate-400 dark:border-primary dark:bg-[#0d1117] dark:text-white dark:placeholder:text-slate-500",
+          SIZE_CLASSES[size],
+          className,
+        )}
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={ariaLabel ?? (committedValue || placeholder)}
+      onClick={startEditing}
+      className={cn(
+        "group inline-flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-transparent text-left transition-colors",
+        SIZE_CLASSES[size],
+        !disabled && [
+          "cursor-text",
+          "hover:bg-slate-100 dark:hover:bg-[#1f2937]",
+          "focus-visible:border-primary/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/25",
+        ],
+        disabled && "cursor-not-allowed opacity-50",
+        className,
+      )}
+    >
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          committedValue
+            ? "text-slate-900 dark:text-white"
+            : "italic text-slate-400 dark:text-slate-500",
+        )}
+      >
+        {committedValue || placeholder}
+      </span>
+
+      {!disabled && (
+        <span
+          aria-hidden="true"
+          className="shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-slate-500"
+        >
+          <svg
+            className={ICON_SIZE_CLASSES[size]}
+            viewBox="0 0 16 16"
+            fill="none"
+          >
+            <path
+              d="M11.333 2.667a1.414 1.414 0 0 1 2 2L5.333 12.667 2.667 13.333l.666-2.666 8-8Z"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      )}
+    </button>
+  );
+}`,
   "Input": `import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -5406,6 +10716,692 @@ export function Item({
     </div>
   );
 }`,
+  "KanbanBoard": `"use client";
+/* eslint-disable @next/next/no-img-element */
+
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type DragEvent,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type KanbanPriority = "low" | "medium" | "high" | "urgent";
+export type KanbanSize = "sm" | "md" | "lg";
+export type KanbanColumnColor =
+  | "slate"
+  | "primary"
+  | "emerald"
+  | "amber"
+  | "violet"
+  | "rose"
+  | "sky";
+
+export interface KanbanAssignee {
+  name: string;
+  avatar?: string;
+}
+
+export interface KanbanColumn {
+  id: string;
+  title: string;
+  color?: KanbanColumnColor;
+  badge?: ReactNode;
+  description?: string;
+}
+
+export interface KanbanItem<T = Record<string, unknown>> {
+  id: string;
+  columnId: string;
+  title: string;
+  description?: string;
+  tags?: string[];
+  priority?: KanbanPriority;
+  assignee?: KanbanAssignee;
+  meta?: ReactNode;
+  data?: T;
+}
+
+export interface KanbanBoardProps<T = Record<string, unknown>>
+  extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
+  columns: KanbanColumn[];
+  items: Array<KanbanItem<T>>;
+  onMoveItem?: (itemId: string, toColumnId: string, toIndex?: number) => void;
+  onItemClick?: (item: KanbanItem<T>) => void;
+  onAddItem?: (columnId: string) => void;
+  renderItem?: (item: KanbanItem<T>) => ReactNode;
+  size?: KanbanSize;
+  emptyColumnText?: string;
+  showCounts?: boolean;
+}
+
+// ─── Style Maps ───────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<
+  KanbanSize,
+  {
+    column: string;
+    header: string;
+    title: string;
+    card: string;
+    cardTitle: string;
+    gap: string;
+  }
+> = {
+  sm: {
+    column: "w-64 p-2.5 rounded-xl",
+    header: "pb-2",
+    title: "text-xs",
+    card: "p-2.5 rounded-lg",
+    cardTitle: "text-xs",
+    gap: "gap-2",
+  },
+  md: {
+    column: "w-76 p-3.5 rounded-2xl",
+    header: "pb-3",
+    title: "text-sm",
+    card: "p-3 rounded-xl",
+    cardTitle: "text-sm",
+    gap: "gap-2.5",
+  },
+  lg: {
+    column: "w-88 p-4 rounded-2xl",
+    header: "pb-3.5",
+    title: "text-base",
+    card: "p-4 rounded-xl",
+    cardTitle: "text-base",
+    gap: "gap-3",
+  },
+};
+
+const COLUMN_DOT_CLASSES: Record<KanbanColumnColor, string> = {
+  slate: "bg-slate-400 dark:bg-slate-500",
+  primary: "bg-primary",
+  emerald: "bg-emerald-500",
+  amber: "bg-amber-500",
+  violet: "bg-violet-500",
+  rose: "bg-rose-500",
+  sky: "bg-sky-500",
+};
+
+const PRIORITY_CLASSES: Record<KanbanPriority, string> = {
+  low: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400",
+  medium: "bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300",
+  high: "bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
+  urgent: "bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+};
+
+const PRIORITY_LABELS: Record<KanbanPriority, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  urgent: "Urgent",
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\\s+/);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return (parts[0] ?? "?").slice(0, 2).toUpperCase();
+  const first = parts[0]?.[0] ?? "";
+  const last = parts[parts.length - 1]?.[0] ?? "";
+  return \`\${first}\${last}\`.toUpperCase();
+}
+
+// ─── Icons ────────────────────────────────────────────────────────────────────
+
+function PlusIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 3.5v9M3.5 8h9"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronLeftIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 12L6 8l4-4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M6 12l4-4-4-4"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function GripIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="5.5" cy="4" r="1" />
+      <circle cx="10.5" cy="4" r="1" />
+      <circle cx="5.5" cy="8" r="1" />
+      <circle cx="10.5" cy="8" r="1" />
+      <circle cx="5.5" cy="12" r="1" />
+      <circle cx="10.5" cy="12" r="1" />
+    </svg>
+  );
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function KanbanBoard<T = Record<string, unknown>>({
+  columns,
+  items,
+  onMoveItem,
+  onItemClick,
+  onAddItem,
+  renderItem,
+  size = "md",
+  emptyColumnText = "No items yet",
+  showCounts = true,
+  className,
+  ...props
+}: KanbanBoardProps<T>) {
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
+  const [dragOverColumnId, setDragOverColumnId] = useState<string | null>(null);
+  const [dragOverCard, setDragOverCard] = useState<{
+    id: string;
+    position: "before" | "after";
+  } | null>(null);
+
+  const itemsByColumn = useMemo(() => {
+    const map = new Map<string, Array<KanbanItem<T>>>();
+    for (const col of columns) {
+      map.set(col.id, []);
+    }
+    for (const item of items) {
+      const list = map.get(item.columnId);
+      if (list) {
+        list.push(item);
+      }
+    }
+    return map;
+  }, [columns, items]);
+
+  const clearDragState = useCallback(() => {
+    setDraggedItemId(null);
+    setDragOverColumnId(null);
+    setDragOverCard(null);
+  }, []);
+
+  const handleColumnDragOver = useCallback(
+    (e: DragEvent<HTMLDivElement>, columnId: string) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dragOverColumnId !== columnId) {
+        setDragOverColumnId(columnId);
+      }
+    },
+    [dragOverColumnId],
+  );
+
+  const handleColumnDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setDragOverColumnId(null);
+      setDragOverCard(null);
+    }
+  }, []);
+
+  const handleColumnDrop = useCallback(
+    (e: DragEvent<HTMLDivElement>, targetColumnId: string) => {
+      e.preventDefault();
+      const transferId = e.dataTransfer.getData("text/plain");
+      const itemId = transferId || draggedItemId;
+      clearDragState();
+      if (!itemId || !onMoveItem) return;
+
+      const targetItems = itemsByColumn.get(targetColumnId) ?? [];
+      onMoveItem(itemId, targetColumnId, targetItems.length);
+    },
+    [clearDragState, draggedItemId, itemsByColumn, onMoveItem],
+  );
+
+  const handleCardDragOver = useCallback(
+    (
+      e: DragEvent<HTMLDivElement>,
+      targetItemId: string,
+      columnId: string,
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "move";
+
+      if (dragOverColumnId !== columnId) {
+        setDragOverColumnId(columnId);
+      }
+      if (draggedItemId === targetItemId) return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+
+      if (
+        dragOverCard?.id !== targetItemId ||
+        dragOverCard.position !== position
+      ) {
+        setDragOverCard({ id: targetItemId, position });
+      }
+    },
+    [dragOverCard, dragOverColumnId, draggedItemId],
+  );
+
+  const handleCardDrop = useCallback(
+    (
+      e: DragEvent<HTMLDivElement>,
+      targetItem: KanbanItem<T>,
+      targetColumnId: string,
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const transferId = e.dataTransfer.getData("text/plain");
+      const itemId = transferId || draggedItemId;
+      clearDragState();
+
+      if (!itemId || !onMoveItem || itemId === targetItem.id) return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+
+      const targetItems = (itemsByColumn.get(targetColumnId) ?? []).filter(
+        (entry) => entry.id !== itemId,
+      );
+      const targetIndex = targetItems.findIndex(
+        (entry) => entry.id === targetItem.id,
+      );
+      const insertIndex =
+        position === "before"
+          ? targetIndex === -1
+            ? 0
+            : targetIndex
+          : targetIndex === -1
+            ? targetItems.length
+            : targetIndex + 1;
+
+      onMoveItem(itemId, targetColumnId, insertIndex);
+    },
+    [clearDragState, draggedItemId, itemsByColumn, onMoveItem],
+  );
+
+  const tokens = SIZE_CLASSES[size];
+
+  return (
+    <div
+      role="region"
+      aria-label="Kanban board"
+      {...props}
+      className={cn(
+        "flex w-full items-stretch gap-4 overflow-x-auto pb-2 select-none",
+        className,
+      )}
+    >
+      {columns.map((column, columnIndex) => {
+        const columnItems = itemsByColumn.get(column.id) ?? [];
+        const isColumnOver = dragOverColumnId === column.id;
+        const prevColumn = columnIndex > 0 ? columns[columnIndex - 1] : undefined;
+        const nextColumn =
+          columnIndex < columns.length - 1
+            ? columns[columnIndex + 1]
+            : undefined;
+        const dotColor = COLUMN_DOT_CLASSES[column.color ?? "slate"];
+
+        return (
+          <div
+            key={column.id}
+            data-testid={\`kanban-column-\${column.id}\`}
+            onDragOver={(e) => handleColumnDragOver(e, column.id)}
+            onDragLeave={handleColumnDragLeave}
+            onDrop={(e) => handleColumnDrop(e, column.id)}
+            className={cn(
+              "flex shrink-0 flex-col border transition-all duration-150",
+              tokens.column,
+              isColumnOver
+                ? "border-primary bg-primary/5 ring-2 ring-primary/30 dark:bg-primary/10"
+                : "border-slate-200 bg-slate-50/80 dark:border-[#1f2937] dark:bg-[#0d1117]",
+            )}
+          >
+            {/* Column Header */}
+            <div
+              className={cn(
+                "flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 dark:border-[#1f2937]",
+                tokens.header,
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={cn("h-2.5 w-2.5 shrink-0 rounded-full", dotColor)}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3
+                      className={cn(
+                        "truncate font-semibold text-slate-900 dark:text-white",
+                        tokens.title,
+                      )}
+                    >
+                      {column.title}
+                    </h3>
+                    {showCounts && (
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-200 bg-white px-1.5 text-[11px] font-semibold text-slate-600 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-300">
+                        {columnItems.length}
+                      </span>
+                    )}
+                  </div>
+                  {column.description && (
+                    <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {column.description}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {column.badge}
+                {onAddItem && (
+                  <button
+                    type="button"
+                    onClick={() => onAddItem(column.id)}
+                    aria-label={\`Add item to \${column.title}\`}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600 transition-colors hover:border-primary/40 hover:text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-300 dark:hover:text-primary"
+                  >
+                    <PlusIcon />
+                    <span>Add</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Cards List */}
+            <div className={cn("mt-3 flex flex-1 flex-col", tokens.gap)}>
+              {columnItems.length === 0 ? (
+                <div
+                  className={cn(
+                    "flex min-h-28 flex-1 flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center text-xs transition-colors",
+                    isColumnOver
+                      ? "border-primary bg-primary/5 text-primary"
+                      : "border-slate-200 text-slate-400 dark:border-[#1f2937] dark:text-slate-500",
+                  )}
+                >
+                  {isColumnOver ? "Drop item here" : emptyColumnText}
+                </div>
+              ) : (
+                columnItems.map((item) => {
+                  const isDragging = draggedItemId === item.id;
+                  const showBefore =
+                    dragOverCard?.id === item.id &&
+                    dragOverCard.position === "before" &&
+                    !isDragging;
+                  const showAfter =
+                    dragOverCard?.id === item.id &&
+                    dragOverCard.position === "after" &&
+                    !isDragging;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="relative"
+                      onDragOver={(e) =>
+                        handleCardDragOver(e, item.id, column.id)
+                      }
+                      onDrop={(e) => handleCardDrop(e, item, column.id)}
+                    >
+                      {showBefore && (
+                        <div
+                          className="pointer-events-none absolute -top-1.5 right-1 left-1 z-20 flex items-center"
+                          aria-hidden="true"
+                        >
+                          <span className="h-2 w-2 rounded-full bg-primary" />
+                          <span className="h-0.5 flex-1 bg-primary" />
+                          <span className="h-2 w-2 rounded-full bg-primary" />
+                        </div>
+                      )}
+
+                      <div
+                        draggable={Boolean(onMoveItem)}
+                        onDragStart={(e) => {
+                          setDraggedItemId(item.id);
+                          e.dataTransfer.setData("text/plain", item.id);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={clearDragState}
+                        onClick={
+                          onItemClick ? () => onItemClick(item) : undefined
+                        }
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (
+                            onItemClick &&
+                            (e.key === "Enter" || e.key === " ")
+                          ) {
+                            e.preventDefault();
+                            onItemClick(item);
+                            return;
+                          }
+                          if (onMoveItem && e.key === "ArrowLeft" && prevColumn) {
+                            e.preventDefault();
+                            onMoveItem(item.id, prevColumn.id);
+                          }
+                          if (
+                            onMoveItem &&
+                            e.key === "ArrowRight" &&
+                            nextColumn
+                          ) {
+                            e.preventDefault();
+                            onMoveItem(item.id, nextColumn.id);
+                          }
+                        }}
+                        tabIndex={onItemClick || onMoveItem ? 0 : undefined}
+                        role={onItemClick ? "button" : undefined}
+                        aria-label={item.title}
+                        className={cn(
+                          "group border border-slate-200 bg-white shadow-2xs transition-all duration-150 dark:border-[#1f2937] dark:bg-[#161b22]",
+                          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                          tokens.card,
+                          onMoveItem && "cursor-grab active:cursor-grabbing",
+                          onItemClick &&
+                            "cursor-pointer hover:border-primary/40 dark:hover:border-primary/40",
+                          isDragging && "scale-[0.98] opacity-40 ring-2 ring-primary/40",
+                        )}
+                      >
+                        {renderItem ? (
+                          renderItem(item)
+                        ) : (
+                          <div className="space-y-2">
+                            {/* Top Row: Priority + Quick Move */}
+                            {(item.priority || onMoveItem) && (
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  {onMoveItem && (
+                                    <span
+                                      className="text-slate-300 transition-colors group-hover:text-slate-500 dark:text-slate-600 dark:group-hover:text-slate-400"
+                                      aria-hidden="true"
+                                    >
+                                      <GripIcon />
+                                    </span>
+                                  )}
+                                  {item.priority && (
+                                    <span
+                                      className={cn(
+                                        "inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold",
+                                        PRIORITY_CLASSES[item.priority],
+                                      )}
+                                    >
+                                      {PRIORITY_LABELS[item.priority]}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {onMoveItem && (
+                                  <div className="flex items-center gap-0.5">
+                                    {prevColumn && (
+                                      <button
+                                        type="button"
+                                        aria-label={\`Move \${item.title} to \${prevColumn.title}\`}
+                                        title={\`Move to \${prevColumn.title}\`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onMoveItem(item.id, prevColumn.id);
+                                        }}
+                                        className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-[#1f2937] dark:hover:text-slate-200"
+                                      >
+                                        <ChevronLeftIcon />
+                                      </button>
+                                    )}
+                                    {nextColumn && (
+                                      <button
+                                        type="button"
+                                        aria-label={\`Move \${item.title} to \${nextColumn.title}\`}
+                                        title={\`Move to \${nextColumn.title}\`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onMoveItem(item.id, nextColumn.id);
+                                        }}
+                                        className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40 dark:hover:bg-[#1f2937] dark:hover:text-slate-200"
+                                      >
+                                        <ChevronRightIcon />
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Title & Description */}
+                            <div>
+                              <h4
+                                className={cn(
+                                  "font-semibold leading-snug text-slate-900 dark:text-slate-100",
+                                  tokens.cardTitle,
+                                )}
+                              >
+                                {item.title}
+                              </h4>
+                              {item.description && (
+                                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                                  {item.description}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Tags */}
+                            {item.tags && item.tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {item.tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-[#0d1117] dark:text-slate-400"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Footer: Assignee & Meta */}
+                            {(item.assignee || item.meta) && (
+                              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-[#1f2937]">
+                                {item.assignee ? (
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    {item.assignee.avatar ? (
+                                      <img
+                                        src={item.assignee.avatar}
+                                        alt={item.assignee.name}
+                                        className="h-5 w-5 shrink-0 rounded-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
+                                        {getInitials(item.assignee.name)}
+                                      </span>
+                                    )}
+                                    <span className="truncate text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                      {item.assignee.name}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span />
+                                )}
+                                {item.meta && (
+                                  <div className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
+                                    {item.meta}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {showAfter && (
+                        <div
+                          className="pointer-events-none absolute right-1 -bottom-1.5 left-1 z-20 flex items-center"
+                          aria-hidden="true"
+                        >
+                          <span className="h-2 w-2 rounded-full bg-primary" />
+                          <span className="h-0.5 flex-1 bg-primary" />
+                          <span className="h-2 w-2 rounded-full bg-primary" />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}`,
   "Kbd": `import { forwardRef, type HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
@@ -5479,6 +11475,641 @@ export const Label = forwardRef<HTMLLabelElement, LabelProps>(function LabelRoot
     </label>
   );
 });`,
+  "Lightbox": `"use client";
+/* eslint-disable @next/next/no-img-element */
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+import { useAnimatedMount } from "@/hooks/use-animated-mount";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type LightboxSize = "sm" | "md" | "lg" | "full";
+
+export interface LightboxImage {
+  src: string;
+  alt?: string;
+  title?: string;
+  description?: string;
+}
+
+export interface LightboxProps {
+  open: boolean;
+  onClose: () => void;
+  src?: string;
+  alt?: string;
+  title?: string;
+  description?: string;
+  images?: LightboxImage[];
+  currentIndex?: number;
+  defaultIndex?: number;
+  onIndexChange?: (index: number) => void;
+  size?: LightboxSize;
+  showDownload?: boolean;
+  showExternalLink?: boolean;
+  closeDisabled?: boolean;
+  footer?: ReactNode;
+  className?: string;
+}
+
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.25;
+
+const SIZE_CLASSES: Record<LightboxSize, string> = {
+  sm: "max-h-[45vh] max-w-[90vw] sm:max-w-md",
+  md: "max-h-[60vh] max-w-[92vw] sm:max-w-2xl",
+  lg: "max-h-[75vh] max-w-[92vw] sm:max-w-5xl",
+  full: "max-h-full max-w-full",
+};
+
+const TOOLBAR_BUTTON_CLASS =
+  "inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 transition-colors " +
+  "hover:bg-white/15 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/40 " +
+  "disabled:cursor-not-allowed disabled:opacity-40";
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function Lightbox({
+  open,
+  onClose,
+  src,
+  alt,
+  title,
+  description,
+  images,
+  currentIndex,
+  defaultIndex = 0,
+  onIndexChange,
+  size = "lg",
+  showDownload = false,
+  showExternalLink = true,
+  closeDisabled = false,
+  footer,
+  className,
+}: LightboxProps) {
+  const { mounted, visible } = useAnimatedMount(open, 200);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const baseId = useId();
+  const titleId = \`\${baseId}-title\`;
+  const descriptionId = \`\${baseId}-desc\`;
+
+  const resolvedImages = useMemo<LightboxImage[]>(() => {
+    if (images && images.length > 0) return images;
+    if (src) return [{ src, alt, title, description }];
+    return [];
+  }, [images, src, alt, title, description]);
+
+  const isIndexControlled = currentIndex !== undefined;
+  const [internalIndex, setInternalIndex] = useState(defaultIndex);
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [wasOpen, setWasOpen] = useState(open);
+
+  const rawIndex = isIndexControlled ? currentIndex : internalIndex;
+  const clampedIndex =
+    resolvedImages.length > 0
+      ? Math.min(Math.max(0, rawIndex), resolvedImages.length - 1)
+      : 0;
+
+  const [trackedIndex, setTrackedIndex] = useState(clampedIndex);
+
+  // Reset transform on fresh open
+  if (open && !wasOpen) {
+    setWasOpen(true);
+    setZoom(1);
+    setRotation(0);
+    if (!isIndexControlled) {
+      const nextDefault =
+        resolvedImages.length > 0
+          ? Math.min(Math.max(0, defaultIndex), resolvedImages.length - 1)
+          : 0;
+      setInternalIndex(nextDefault);
+      setTrackedIndex(nextDefault);
+    } else {
+      setTrackedIndex(clampedIndex);
+    }
+  } else if (!open && wasOpen) {
+    setWasOpen(false);
+  }
+
+  // Reset transform when active gallery slide changes while open
+  if (open && trackedIndex !== clampedIndex) {
+    setTrackedIndex(clampedIndex);
+    setZoom(1);
+    setRotation(0);
+  }
+
+  // Frozen exit snapshot so closing never flashes empty image/title/footer
+  const [frozenSnapshot, setFrozenSnapshot] = useState<{
+    items: LightboxImage[];
+    index: number;
+    title?: string;
+    description?: string;
+    footer?: ReactNode;
+  }>({
+    items: resolvedImages,
+    index: clampedIndex,
+    title,
+    description,
+    footer,
+  });
+
+  if (
+    open &&
+    (!Object.is(frozenSnapshot.items, resolvedImages) ||
+      frozenSnapshot.index !== clampedIndex ||
+      !Object.is(frozenSnapshot.title, title) ||
+      !Object.is(frozenSnapshot.description, description) ||
+      !Object.is(frozenSnapshot.footer, footer))
+  ) {
+    setFrozenSnapshot({
+      items: resolvedImages,
+      index: clampedIndex,
+      title,
+      description,
+      footer,
+    });
+  }
+
+  const activeItems = open ? resolvedImages : frozenSnapshot.items;
+  const activeIndex = open ? clampedIndex : frozenSnapshot.index;
+  const activeFallbackTitle = open ? title : frozenSnapshot.title;
+  const activeFallbackDescription = open ? description : frozenSnapshot.description;
+  const activeFooter = open ? footer : frozenSnapshot.footer;
+
+  const currentItem = activeItems[activeIndex];
+  const displayTitle = currentItem?.title ?? activeFallbackTitle;
+  const displayDescription = currentItem?.description ?? activeFallbackDescription;
+  const displayAlt = currentItem?.alt ?? displayTitle ?? "Lightbox preview";
+  const hasGallery = activeItems.length > 1;
+
+  const zoomIn = useCallback(() => {
+    setZoom((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))));
+  }, []);
+
+  const zoomOut = useCallback(() => {
+    setZoom((prev) => Math.max(MIN_ZOOM, Number((prev - ZOOM_STEP).toFixed(2))));
+  }, []);
+
+  const rotateClockwise = useCallback(() => {
+    setRotation((prev) => (prev + 90) % 360);
+  }, []);
+
+  const resetTransform = useCallback(() => {
+    setZoom(1);
+    setRotation(0);
+  }, []);
+
+  const selectIndex = useCallback(
+    (nextIndex: number) => {
+      if (activeItems.length <= 1) return;
+      const wrapped = ((nextIndex % activeItems.length) + activeItems.length) % activeItems.length;
+      if (!isIndexControlled) {
+        setInternalIndex(wrapped);
+      }
+      setZoom(1);
+      setRotation(0);
+      onIndexChange?.(wrapped);
+    },
+    [activeItems.length, isIndexControlled, onIndexChange],
+  );
+
+  const goPrev = useCallback(() => {
+    selectIndex(activeIndex - 1);
+  }, [activeIndex, selectIndex]);
+
+  const goNext = useCallback(() => {
+    selectIndex(activeIndex + 1);
+  }, [activeIndex, selectIndex]);
+
+  // Ref-counted body scroll lock
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Keyboard shortcuts & focus trap
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (!closeDisabled) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+        return;
+      }
+
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.key === "+" || event.key === "=") {
+          event.preventDefault();
+          zoomIn();
+          return;
+        }
+        if (event.key === "-" || event.key === "_") {
+          event.preventDefault();
+          zoomOut();
+          return;
+        }
+        if (event.key === "r" || event.key === "R") {
+          event.preventDefault();
+          rotateClockwise();
+          return;
+        }
+        if (event.key === "0") {
+          event.preventDefault();
+          resetTransform();
+          return;
+        }
+        if (event.key === "ArrowLeft" && hasGallery) {
+          event.preventDefault();
+          goPrev();
+          return;
+        }
+        if (event.key === "ArrowRight" && hasGallery) {
+          event.preventDefault();
+          goNext();
+          return;
+        }
+      }
+
+      if (event.key === "Tab" && containerRef.current) {
+        const focusable = containerRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        const isInside = active ? containerRef.current.contains(active) : false;
+
+        if (!isInside) {
+          event.preventDefault();
+          first?.focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [
+    open,
+    closeDisabled,
+    onClose,
+    zoomIn,
+    zoomOut,
+    rotateClockwise,
+    resetTransform,
+    hasGallery,
+    goPrev,
+    goNext,
+  ]);
+
+  if (!mounted || typeof document === "undefined") return null;
+
+  const isDefaultTransform = zoom === 1 && rotation === 0;
+
+  return createPortal(
+    <div
+      ref={containerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-hidden={!open || undefined}
+      aria-labelledby={displayTitle ? titleId : undefined}
+      aria-describedby={displayDescription ? descriptionId : undefined}
+      aria-label={!displayTitle ? displayAlt : undefined}
+      className={cn(
+        "fixed inset-0 z-50 flex flex-col select-none",
+        !open && "pointer-events-none",
+        className,
+      )}
+    >
+      {/* Backdrop */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "absolute inset-0 bg-slate-950/90 backdrop-blur-md transition-opacity duration-200",
+          visible ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
+      />
+
+      {/* Top Glass Toolbar */}
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className={cn(
+          "relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-slate-950/75 px-4 py-3 text-white backdrop-blur-md transition-opacity duration-200",
+          visible ? "opacity-100" : "opacity-0",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          {hasGallery && (
+            <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 font-mono text-xs font-medium text-slate-200">
+              {activeIndex + 1} / {activeItems.length}
+            </span>
+          )}
+          <div className="min-w-0">
+            {displayTitle && (
+              <h2 id={titleId} className="truncate text-sm font-semibold text-white">
+                {displayTitle}
+              </h2>
+            )}
+            {displayDescription && (
+              <p id={descriptionId} className="truncate text-xs text-slate-300">
+                {displayDescription}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={zoomOut}
+            disabled={zoom <= MIN_ZOOM}
+            aria-label="Zoom out"
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 8h9" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+            </svg>
+          </button>
+
+          <span
+            aria-live="polite"
+            className="min-w-[3.25rem] text-center font-mono text-xs font-medium text-slate-200"
+          >
+            {Math.round(zoom * 100)}%
+          </span>
+
+          <button
+            type="button"
+            onClick={zoomIn}
+            disabled={zoom >= MAX_ZOOM}
+            aria-label="Zoom in"
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 3.5v9M3.5 8h9"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+
+          <div className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={rotateClockwise}
+            aria-label="Rotate 90 degrees"
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M13 8a5 5 0 1 1-1.46-3.54L13 6M13 2.75V6H9.75"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            onClick={resetTransform}
+            disabled={isDefaultTransform}
+            aria-label="Reset view"
+            className={cn(
+              "inline-flex h-8 items-center justify-center rounded-lg px-2.5 text-xs font-medium text-slate-200 transition-colors",
+              "hover:bg-white/15 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/40",
+              "disabled:cursor-not-allowed disabled:opacity-40",
+            )}
+          >
+            Reset
+          </button>
+
+          {(showDownload || showExternalLink) && currentItem?.src && (
+            <div className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+          )}
+
+          {showDownload && currentItem?.src && (
+            <a
+              href={currentItem.src}
+              download
+              aria-label="Download image"
+              className={TOOLBAR_BUTTON_CLASS}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 13h10"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </a>
+          )}
+
+          {showExternalLink && currentItem?.src && (
+            <a
+              href={currentItem.src}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open image in new tab"
+              className={TOOLBAR_BUTTON_CLASS}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M9.5 3H13v3.5M13 3 7.5 8.5M6.5 4H4a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </a>
+          )}
+
+          <div className="mx-1 h-4 w-px bg-white/15" aria-hidden="true" />
+
+          <button
+            type="button"
+            disabled={closeDisabled}
+            onClick={() => {
+              if (!closeDisabled) onClose();
+            }}
+            aria-label="Close lightbox"
+            className={TOOLBAR_BUTTON_CLASS}
+          >
+            <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M12 4L4 12M4 4l8 8"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Stage (click empty backdrop area to dismiss) */}
+      <div
+        data-testid="lightbox-stage"
+        onClick={() => {
+          if (!closeDisabled) onClose();
+        }}
+        className={cn(
+          "relative z-10 flex flex-1 items-center justify-center overflow-auto p-4 transition-all duration-200 sm:p-8",
+          visible ? "scale-100 opacity-100" : "scale-95 opacity-0",
+        )}
+      >
+        {hasGallery && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              goPrev();
+            }}
+            aria-label="Previous image"
+            className={cn(
+              "absolute left-3 top-1/2 z-20 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full",
+              "border border-white/15 bg-slate-900/75 text-white shadow-lg backdrop-blur-md transition-colors",
+              "hover:bg-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/40 sm:left-5",
+            )}
+          >
+            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M12.5 15 7.5 10l5-5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
+
+        {currentItem?.src ? (
+          <img
+            src={currentItem.src}
+            alt={displayAlt}
+            draggable={false}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              setZoom((prev) => (prev === 1 ? 2 : 1));
+            }}
+            style={{
+              transform: \`scale(\${zoom}) rotate(\${rotation}deg)\`,
+            }}
+            className={cn(
+              "rounded-lg object-contain shadow-2xl shadow-black/50",
+              "transition-transform duration-200 ease-out motion-reduce:transition-none",
+              SIZE_CLASSES[size],
+              zoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in",
+            )}
+          />
+        ) : (
+          <p className="text-sm text-slate-400">No image available</p>
+        )}
+
+        {hasGallery && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              goNext();
+            }}
+            aria-label="Next image"
+            className={cn(
+              "absolute right-3 top-1/2 z-20 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full",
+              "border border-white/15 bg-slate-900/75 text-white shadow-lg backdrop-blur-md transition-colors",
+              "hover:bg-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/40 sm:right-5",
+            )}
+          >
+            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="m7.5 15 5-5-5-5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
+
+      {/* Optional Footer Slot */}
+      {activeFooter !== undefined && (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          className={cn(
+            "relative z-10 border-t border-white/10 bg-slate-950/75 px-4 py-3 text-white backdrop-blur-md transition-opacity duration-200",
+            visible ? "opacity-100" : "opacity-0",
+          )}
+        >
+          {activeFooter}
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}`,
   "Menubar": `"use client";
 
 import React, {
@@ -7005,29 +13636,118 @@ Popover.Close = function PopoverClose({ children = "Close", className, onClick, 
   "Progress": `import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
+export type ProgressVariant = "default" | "success" | "warning" | "error";
+export type ProgressSize = "sm" | "md" | "lg";
+
 export interface ProgressProps extends HTMLAttributes<HTMLDivElement> {
   value: number;
   max?: number;
+  variant?: ProgressVariant;
+  size?: ProgressSize;
+  label?: string;
+  showValue?: boolean;
+  valueLabel?: string;
 }
 
-export function Progress({ value, max = 100, className, ...props }: ProgressProps) {
+const VARIANT_CLASSES: Record<ProgressVariant, string> = {
+  default: "bg-primary",
+  success: "bg-emerald-500",
+  warning: "bg-amber-500",
+  error: "bg-red-500",
+};
+
+const SIZE_CLASSES: Record<ProgressSize, string> = {
+  sm: "h-1.5",
+  md: "h-2",
+  lg: "h-3",
+};
+
+export function Progress({
+  value,
+  max = 100,
+  variant = "default",
+  size = "md",
+  label,
+  showValue = false,
+  valueLabel,
+  className,
+  "aria-label": ariaLabel,
+  ...props
+}: ProgressProps) {
   const safeMax = max > 0 ? max : 100;
   const clamped = Math.min(Math.max(value, 0), safeMax);
   const percentage = (clamped / safeMax) * 100;
+  const roundedPercentage = Math.round(percentage);
+  const displayValue = valueLabel ?? \`\${roundedPercentage}%\`;
+
+  const hasLabel = label !== undefined && label.length > 0;
+  const hasHeader = hasLabel || showValue;
+
+  if (!hasHeader) {
+    return (
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={safeMax}
+        aria-valuenow={Math.round(clamped)}
+        aria-label={ariaLabel}
+        className={cn(
+          "w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2937]",
+          SIZE_CLASSES[size],
+          className,
+        )}
+        {...props}
+      >
+        <div
+          className={cn(
+            "h-full rounded-full transition-all duration-300",
+            VARIANT_CLASSES[variant],
+          )}
+          style={{ width: \`\${percentage}%\` }}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={safeMax}
-      aria-valuenow={Math.round(clamped)}
-      className={cn("h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2937]", className)}
-      {...props}
-    >
+    <div className={cn("w-full space-y-1.5", className)} {...props}>
       <div
-        className="h-full rounded-full bg-primary transition-all duration-300"
-        style={{ width: \`\${percentage}%\` }}
-      />
+        className={cn(
+          "flex items-center gap-2 text-xs",
+          hasLabel ? "justify-between" : "justify-end",
+        )}
+      >
+        {hasLabel && (
+          <span className="font-medium text-slate-700 dark:text-slate-300">
+            {label}
+          </span>
+        )}
+        {showValue && (
+          <span className="font-mono font-semibold text-slate-500 dark:text-slate-400">
+            {displayValue}
+          </span>
+        )}
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={safeMax}
+        aria-valuenow={Math.round(clamped)}
+        aria-label={ariaLabel ?? label}
+        aria-valuetext={valueLabel}
+        className={cn(
+          "w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2937]",
+          SIZE_CLASSES[size],
+        )}
+      >
+        <div
+          className={cn(
+            "h-full rounded-full transition-all duration-300",
+            VARIANT_CLASSES[variant],
+          )}
+          style={{ width: \`\${percentage}%\` }}
+        />
+      </div>
     </div>
   );
 }`,
@@ -7840,74 +14560,608 @@ function ResultGroup({
     </div>
   );
 }`,
-  "Select": `import { forwardRef, type SelectHTMLAttributes } from "react";
+  "Select": `"use client";
+
+import {
+  Children,
+  forwardRef,
+  isValidElement,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/utils";
+import { AdaptivePopover } from "./AdaptivePopover";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
 
 export type SelectSize = "sm" | "md" | "lg";
+export type SelectVariant = "default" | "pill" | "ghost";
 
 export interface SelectOption {
   label: string;
   value: string;
+  description?: string;
+  icon?: ReactNode;
+  badge?: ReactNode;
   disabled?: boolean;
 }
 
-export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> {
+export interface SelectChangeEvent {
+  target: { value: string; name?: string };
+  currentTarget: { value: string; name?: string };
+}
+
+export interface SelectProps
+  extends Omit<
+    ButtonHTMLAttributes<HTMLButtonElement>,
+    "value" | "defaultValue" | "onChange" | "size"
+  > {
   label?: string;
   description?: string;
   error?: string;
   size?: SelectSize;
+  variant?: SelectVariant;
   options?: SelectOption[];
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: (value: string) => void;
+  onChange?: (event: SelectChangeEvent) => void;
   placeholder?: string;
+  leadingIcon?: ReactNode;
+  bottomSheet?: boolean;
+  mobileTitle?: string;
+  required?: boolean;
 }
 
-const SIZE_CLASSES: Record<SelectSize, string> = {
-  sm: "h-8 px-3 pr-9 text-xs",
-  md: "h-10 px-3.5 pr-10 text-sm",
-  lg: "h-12 px-4 pr-11 text-base",
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<
+  SelectSize,
+  { trigger: string; label: string; icon: string; option: string }
+> = {
+  sm: {
+    trigger: "h-8 px-3 text-xs",
+    label: "text-xs",
+    icon: "h-3.5 w-3.5",
+    option: "px-2.5 py-1.5 text-xs",
+  },
+  md: {
+    trigger: "h-10 px-3.5 text-sm",
+    label: "text-sm",
+    icon: "h-4 w-4",
+    option: "px-3 py-2 text-sm",
+  },
+  lg: {
+    trigger: "h-12 px-4 text-base",
+    label: "text-sm",
+    icon: "h-4.5 w-4.5",
+    option: "px-3.5 py-2.5 text-base",
+  },
 };
 
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(function SelectRoot(
-  { label, description, error, size = "md", options, placeholder, className, id, children, ...props },
-  ref
-) {
-  const inputId = id ?? (label ? label.toLowerCase().replace(/\\s+/g, "-") : undefined);
+const VARIANT_CLASSES: Record<SelectVariant, string> = {
+  default:
+    "rounded-lg border border-slate-200 bg-white text-slate-900 hover:border-slate-300 " +
+    "focus:border-primary focus:ring-2 focus:ring-primary/20 " +
+    "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600",
+  pill:
+    "rounded-full border border-slate-200 bg-white text-slate-900 hover:border-slate-300 " +
+    "focus:border-primary focus:ring-2 focus:ring-primary/20 " +
+    "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600",
+  ghost:
+    "rounded-lg border border-transparent bg-transparent text-slate-900 hover:bg-slate-100 " +
+    "focus:border-primary focus:ring-2 focus:ring-primary/20 " +
+    "dark:text-white dark:hover:bg-[#161b22]",
+};
 
-  return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      {label && <label htmlFor={inputId} className="text-sm font-medium text-slate-700 dark:text-slate-300">{label}</label>}
+const ERROR_CLASSES =
+  "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500 dark:focus:border-red-500";
 
-      <div className="relative">
-        <select
-          ref={ref}
-          id={inputId}
-          className={cn(
-            "w-full appearance-none rounded-lg border bg-white outline-hidden transition-all",
-            "border-slate-200 text-slate-900 hover:border-slate-300",
-            "focus:border-primary focus:ring-2 focus:ring-primary/20",
-            "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600",
-            error && "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500",
-            SIZE_CLASSES[size]
-          )}
-          {...props}
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function extractOptionsFromChildren(children: ReactNode): SelectOption[] {
+  const parsed: SelectOption[] = [];
+  for (const node of Children.toArray(children)) {
+    if (!isValidElement(node)) continue;
+    if (node.type === "option") {
+      const props = node.props as {
+        value?: string | number;
+        disabled?: boolean;
+        children?: ReactNode;
+      };
+      const textLabel =
+        typeof props.children === "string" || typeof props.children === "number"
+          ? String(props.children)
+          : String(props.value ?? "");
+      const val = props.value !== undefined ? String(props.value) : textLabel;
+      parsed.push({
+        label: textLabel,
+        value: val,
+        disabled: props.disabled,
+      });
+    }
+  }
+  return parsed;
+}
+
+function findFirstEnabledIndex(opts: SelectOption[]): number {
+  return opts.findIndex((o) => !o.disabled);
+}
+
+function findLastEnabledIndex(opts: SelectOption[]): number {
+  for (let i = opts.length - 1; i >= 0; i--) {
+    if (!opts[i]?.disabled) return i;
+  }
+  return -1;
+}
+
+function findNextEnabledIndex(
+  opts: SelectOption[],
+  current: number,
+  direction: 1 | -1,
+): number {
+  const len = opts.length;
+  if (len === 0) return -1;
+
+  for (let step = 1; step <= len; step++) {
+    const idx = (((current + direction * step) % len) + len) % len;
+    if (!opts[idx]?.disabled) return idx;
+  }
+  return -1;
+}
+
+function renderBadge(badge: ReactNode): ReactNode {
+  if (badge === undefined || badge === null) return null;
+  if (typeof badge === "string" || typeof badge === "number") {
+    return (
+      <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary dark:bg-primary/20">
+        {badge}
+      </span>
+    );
+  }
+  return <span className="shrink-0">{badge}</span>;
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const Select = forwardRef<HTMLInputElement, SelectProps>(
+  function SelectRoot(
+    {
+      label,
+      description,
+      error,
+      size = "md",
+      variant = "default",
+      options,
+      value,
+      defaultValue,
+      onValueChange,
+      onChange,
+      placeholder,
+      leadingIcon,
+      bottomSheet = true,
+      mobileTitle,
+      disabled,
+      required,
+      name,
+      className,
+      id,
+      children,
+      onKeyDown,
+      ...rest
+    },
+    ref,
+  ) {
+    const [open, setOpen] = useState(false);
+    const [internalValue, setInternalValue] = useState<string>(
+      defaultValue ?? "",
+    );
+    const [activeIndex, setActiveIndex] = useState<number>(-1);
+
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const listboxRef = useRef<HTMLDivElement>(null);
+    const listboxId = useId();
+
+    const resolvedOptions = useMemo<SelectOption[]>(
+      () => options ?? extractOptionsFromChildren(children),
+      [options, children],
+    );
+
+    const isControlled = value !== undefined;
+    const selectedValue = isControlled ? value : internalValue;
+
+    const selectedIndex = useMemo(
+      () => resolvedOptions.findIndex((opt) => opt.value === selectedValue),
+      [resolvedOptions, selectedValue],
+    );
+    const selectedOption =
+      selectedIndex >= 0 ? resolvedOptions[selectedIndex] : undefined;
+
+    const selectId =
+      id ?? (label ? label.toLowerCase().replace(/\\s+/g, "-") : undefined);
+    const sizeTokens = SIZE_CLASSES[size];
+
+    // Keep activeIndex synced when opening
+    useEffect(() => {
+      if (!open) return;
+      if (selectedIndex >= 0 && !resolvedOptions[selectedIndex]?.disabled) {
+        setActiveIndex(selectedIndex);
+      } else {
+        setActiveIndex(findFirstEnabledIndex(resolvedOptions));
+      }
+    }, [open, selectedIndex, resolvedOptions]);
+
+    // Scroll active option into view during keyboard navigation
+    useEffect(() => {
+      if (!open || activeIndex < 0) return;
+      const optEl = listboxRef.current?.querySelector<HTMLElement>(
+        \`[data-select-index="\${activeIndex}"]\`,
+      );
+      optEl?.scrollIntoView?.({ block: "nearest" });
+    }, [open, activeIndex]);
+
+    const handleSelectOption = useCallback(
+      (option: SelectOption) => {
+        if (option.disabled) return;
+        if (!isControlled) {
+          setInternalValue(option.value);
+        }
+        onValueChange?.(option.value);
+        onChange?.({
+          target: { value: option.value, name },
+          currentTarget: { value: option.value, name },
+        });
+        setOpen(false);
+        triggerRef.current?.focus();
+      },
+      [isControlled, onValueChange, onChange, name],
+    );
+
+    const handleNavigationKey = useCallback(
+      (event: KeyboardEvent<HTMLElement>) => {
+        if (disabled) return;
+
+        if (!open) {
+          if (
+            event.key === "ArrowDown" ||
+            event.key === "Enter" ||
+            event.key === " "
+          ) {
+            event.preventDefault();
+            setOpen(true);
+            const initial =
+              selectedIndex >= 0 && !resolvedOptions[selectedIndex]?.disabled
+                ? selectedIndex
+                : findFirstEnabledIndex(resolvedOptions);
+            setActiveIndex(initial);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+            const initial =
+              selectedIndex >= 0 && !resolvedOptions[selectedIndex]?.disabled
+                ? selectedIndex
+                : findLastEnabledIndex(resolvedOptions);
+            setActiveIndex(initial);
+          }
+          return;
+        }
+
+        switch (event.key) {
+          case "ArrowDown": {
+            event.preventDefault();
+            setActiveIndex((prev) =>
+              findNextEnabledIndex(
+                resolvedOptions,
+                prev < 0 ? -1 : prev,
+                1,
+              ),
+            );
+            break;
+          }
+          case "ArrowUp": {
+            event.preventDefault();
+            setActiveIndex((prev) =>
+              findNextEnabledIndex(
+                resolvedOptions,
+                prev < 0 ? resolvedOptions.length : prev,
+                -1,
+              ),
+            );
+            break;
+          }
+          case "Home": {
+            event.preventDefault();
+            setActiveIndex(findFirstEnabledIndex(resolvedOptions));
+            break;
+          }
+          case "End": {
+            event.preventDefault();
+            setActiveIndex(findLastEnabledIndex(resolvedOptions));
+            break;
+          }
+          case "Enter":
+          case " ": {
+            event.preventDefault();
+            const opt =
+              activeIndex >= 0 ? resolvedOptions[activeIndex] : undefined;
+            if (opt && !opt.disabled) {
+              handleSelectOption(opt);
+            }
+            break;
+          }
+          case "Escape": {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+            triggerRef.current?.focus();
+            break;
+          }
+          case "Tab": {
+            setOpen(false);
+            break;
+          }
+          default:
+            break;
+        }
+      },
+      [
+        disabled,
+        open,
+        selectedIndex,
+        resolvedOptions,
+        activeIndex,
+        handleSelectOption,
+      ],
+    );
+
+    const displayPlaceholder = placeholder ?? "Select an option";
+
+    return (
+      <div className={cn("flex flex-col gap-1.5", className)}>
+        {label && (
+          <label
+            htmlFor={selectId}
+            className={cn(
+              "font-medium text-slate-700 dark:text-slate-300",
+              sizeTokens.label,
+              disabled && "opacity-50",
+            )}
+          >
+            {label}
+          </label>
+        )}
+
+        <div className="relative">
+          <button
+            {...rest}
+            ref={triggerRef}
+            id={selectId}
+            type="button"
+            role="combobox"
+            disabled={disabled}
+            aria-expanded={open}
+            aria-haspopup="listbox"
+            aria-controls={open ? listboxId : undefined}
+            aria-activedescendant={
+              open && activeIndex >= 0
+                ? \`\${listboxId}-option-\${activeIndex}\`
+                : undefined
+            }
+            aria-invalid={Boolean(error) || rest["aria-invalid"]}
+            onClick={(event) => {
+              rest.onClick?.(event);
+              if (!disabled) {
+                setOpen((prev) => !prev);
+              }
+            }}
+            onKeyDown={(event) => {
+              onKeyDown?.(event);
+              if (!event.defaultPrevented) {
+                handleNavigationKey(event);
+              }
+            }}
+            className={cn(
+              "flex w-full items-center justify-between gap-2 text-left outline-hidden transition-all",
+              VARIANT_CLASSES[variant],
+              sizeTokens.trigger,
+              open &&
+                !error &&
+                "border-primary ring-2 ring-primary/20 dark:border-primary",
+              error && ERROR_CLASSES,
+              disabled && "cursor-not-allowed opacity-50",
+            )}
+          >
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              {leadingIcon && (
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center text-slate-400",
+                    sizeTokens.icon,
+                  )}
+                >
+                  {leadingIcon}
+                </span>
+              )}
+
+              {selectedOption?.icon && (
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center text-primary",
+                    sizeTokens.icon,
+                  )}
+                >
+                  {selectedOption.icon}
+                </span>
+              )}
+
+              <span
+                className={cn(
+                  "truncate",
+                  !selectedOption && "text-slate-400 dark:text-slate-500",
+                )}
+              >
+                {selectedOption ? selectedOption.label : displayPlaceholder}
+              </span>
+
+              {selectedOption?.badge !== undefined &&
+                renderBadge(selectedOption.badge)}
+            </span>
+
+            <svg
+              className={cn(
+                "shrink-0 text-slate-400 transition-transform duration-200",
+                sizeTokens.icon,
+                open && "rotate-180 text-primary",
+              )}
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M4 6L8 10L12 6"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          {/* Hidden input for form submission + ref forwarding */}
+          <input
+            ref={ref}
+            type="hidden"
+            name={name}
+            value={selectedValue}
+            disabled={disabled}
+            required={required}
+          />
+        </div>
+
+        <AdaptivePopover
+          triggerRef={triggerRef}
+          open={open}
+          onOpenChange={setOpen}
+          matchTriggerWidth
+          bottomSheet={bottomSheet}
+          mobileTitle={mobileTitle ?? label ?? displayPlaceholder}
+          className="p-1.5"
         >
-          {placeholder && <option value="">{placeholder}</option>}
-          {options?.map((option) => (
-            <option key={option.value} value={option.value} disabled={option.disabled}>
-              {option.label}
-            </option>
-          ))}
-          {children}
-        </select>
-        <span className="material-symbols-outlined pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-slate-400">
-          expand_more
-        </span>
-      </div>
+          <div
+            ref={listboxRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={label ?? displayPlaceholder}
+            tabIndex={-1}
+            onKeyDown={handleNavigationKey}
+            className="max-h-64 overflow-y-auto outline-hidden"
+          >
+            {resolvedOptions.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs text-slate-400 dark:text-slate-500">
+                No options available
+              </div>
+            ) : (
+              resolvedOptions.map((option, idx) => {
+                const isSelected = option.value === selectedValue;
+                const isActive = idx === activeIndex;
 
-      {description && !error && <p className="text-xs text-slate-500 dark:text-slate-400">{description}</p>}
-      {error && <p className="text-xs text-red-500 dark:text-red-400">{error}</p>}
-    </div>
-  );
-});`,
+                return (
+                  <button
+                    key={option.value}
+                    id={\`\${listboxId}-option-\${idx}\`}
+                    data-select-index={idx}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={option.disabled}
+                    onMouseEnter={() => {
+                      if (!option.disabled) setActiveIndex(idx);
+                    }}
+                    onClick={() => handleSelectOption(option)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-2 rounded-lg text-left transition-colors",
+                      sizeTokens.option,
+                      "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                      isSelected
+                        ? "bg-primary/10 font-medium text-primary dark:bg-primary/20"
+                        : isActive && !option.disabled
+                          ? "bg-slate-100 text-slate-900 dark:bg-[#1f2937] dark:text-white"
+                          : "text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-[#1f2937]/70",
+                      option.disabled &&
+                        "cursor-not-allowed opacity-45 hover:bg-transparent dark:hover:bg-transparent",
+                    )}
+                  >
+                    <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                      {option.icon && (
+                        <span
+                          className={cn(
+                            "mt-0.5 flex shrink-0 items-center",
+                            sizeTokens.icon,
+                            isSelected
+                              ? "text-primary"
+                              : "text-slate-400 dark:text-slate-500",
+                          )}
+                        >
+                          {option.icon}
+                        </span>
+                      )}
+
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate">{option.label}</span>
+                          {option.badge !== undefined &&
+                            renderBadge(option.badge)}
+                        </span>
+                        {option.description && (
+                          <span className="mt-0.5 block truncate text-xs font-normal text-slate-500 dark:text-slate-400">
+                            {option.description}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+
+                    {isSelected && (
+                      <svg
+                        className={cn("shrink-0 text-primary", sizeTokens.icon)}
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3.5 8.5L6.5 11.5L12.5 4.5"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </AdaptivePopover>
+
+        {description && !error && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
+        )}
+      </div>
+    );
+  },
+);`,
   "Separator": `import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
@@ -7939,7 +15193,17 @@ export function Separator({
 }`,
   "Sheet": `"use client";
 
-import { createContext, useContext, useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useAnimatedMount } from "@/hooks/use-animated-mount";
@@ -7954,11 +15218,12 @@ export interface SheetProps {
   onOpenChange: (open: boolean) => void;
   side?: SheetSide;
   size?: SheetSize;
+  closeDisabled?: boolean;
   children: ReactNode;
   className?: string;
 }
 
-export interface SheetTriggerProps extends HTMLAttributes<HTMLButtonElement> {
+export interface SheetTriggerProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children: ReactNode;
 }
 
@@ -7982,17 +15247,44 @@ export interface SheetFooterProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
 }
 
-export interface SheetCloseProps extends HTMLAttributes<HTMLButtonElement> {
+export interface SheetCloseProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children?: ReactNode;
 }
 
-// ─── Context ───────────────────────────────────────────────────────────────────
+// ─── Ref-Counted Body Scroll Lock ─────────────────────────────────────────────
+
+export function acquireBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count === 0) {
+    document.body.dataset.rpPrevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+  }
+  document.body.dataset.rpScrollLocks = String(count + 1);
+}
+
+export function releaseBodyScrollLock(): void {
+  if (typeof document === "undefined") return;
+  const count = Number(document.body.dataset.rpScrollLocks ?? "0");
+  if (count <= 0) return;
+  const next = count - 1;
+  if (next === 0) {
+    document.body.style.overflow = document.body.dataset.rpPrevOverflow ?? "";
+    delete document.body.dataset.rpScrollLocks;
+    delete document.body.dataset.rpPrevOverflow;
+  } else {
+    document.body.dataset.rpScrollLocks = String(next);
+  }
+}
+
+// ─── Context ──────────────────────────────────────────────────────────────────
 
 interface SheetContextValue {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   side: SheetSide;
   size: SheetSize;
+  closeDisabled: boolean;
 }
 
 const SheetContext = createContext<SheetContextValue | null>(null);
@@ -8034,20 +15326,28 @@ const SIDE_CLASSES: Record<SheetSide, { panel: string; hidden: string }> = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-Sheet.Trigger = function SheetTrigger({ children, className, ...props }: SheetTriggerProps) {
+Sheet.Trigger = function SheetTrigger({
+  children,
+  className,
+  onClick,
+  ...props
+}: SheetTriggerProps) {
   const { open, onOpenChange } = useSheetContext();
 
   return (
     <button
       type="button"
-      onClick={() => onOpenChange(!open)}
+      onClick={(e) => {
+        onClick?.(e);
+        onOpenChange(!open);
+      }}
       className={cn(
         "inline-flex items-center justify-center rounded-sm px-4 py-2 text-sm font-medium",
         "bg-primary text-white hover:bg-primary/90",
         "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
-        "disabled:opacity-50 disabled:cursor-not-allowed",
+        "disabled:cursor-not-allowed disabled:opacity-50",
         "transition-colors",
-        className
+        className,
       )}
       {...props}
     >
@@ -8058,7 +15358,10 @@ Sheet.Trigger = function SheetTrigger({ children, className, ...props }: SheetTr
 
 Sheet.Header = function SheetHeader({ children, className, ...props }: SheetHeaderProps) {
   return (
-    <div className={cn("px-6 pt-6 pb-4 border-b border-slate-100 dark:border-[#1f2937]", className)} {...props}>
+    <div
+      className={cn("border-b border-slate-100 px-6 pt-6 pb-4 dark:border-[#1f2937]", className)}
+      {...props}
+    >
       {children}
     </div>
   );
@@ -8066,15 +15369,25 @@ Sheet.Header = function SheetHeader({ children, className, ...props }: SheetHead
 
 Sheet.Title = function SheetTitle({ children, className, ...props }: SheetTitleProps) {
   return (
-    <h2 className={cn("text-lg font-semibold text-slate-900 dark:text-white pr-8", className)} {...props}>
+    <h2
+      className={cn("pr-8 text-lg font-semibold text-slate-900 dark:text-white", className)}
+      {...props}
+    >
       {children}
     </h2>
   );
 };
 
-Sheet.Description = function SheetDescription({ children, className, ...props }: SheetDescriptionProps) {
+Sheet.Description = function SheetDescription({
+  children,
+  className,
+  ...props
+}: SheetDescriptionProps) {
   return (
-    <p className={cn("mt-1 text-sm text-slate-500 dark:text-slate-400 leading-relaxed", className)} {...props}>
+    <p
+      className={cn("mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400", className)}
+      {...props}
+    >
       {children}
     </p>
   );
@@ -8082,75 +15395,134 @@ Sheet.Description = function SheetDescription({ children, className, ...props }:
 
 Sheet.Footer = function SheetFooter({ children, className, ...props }: SheetFooterProps) {
   return (
-    <div className={cn("px-6 py-4 border-t border-slate-100 dark:border-[#1f2937] flex items-center justify-end gap-3 shrink-0", className)} {...props}>
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-end gap-3 border-t border-slate-100 px-6 py-4 dark:border-[#1f2937]",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </div>
   );
 };
 
-Sheet.Close = function SheetClose({ children, className, ...props }: SheetCloseProps) {
-  const { onOpenChange } = useSheetContext();
+Sheet.Close = function SheetClose({
+  children,
+  className,
+  onClick,
+  disabled,
+  ...props
+}: SheetCloseProps) {
+  const { onOpenChange, closeDisabled } = useSheetContext();
+  const isDisabled = disabled ?? closeDisabled;
 
   return (
     <button
       type="button"
-      onClick={() => onOpenChange(false)}
+      disabled={isDisabled}
+      onClick={(e) => {
+        onClick?.(e);
+        if (!isDisabled) {
+          onOpenChange(false);
+        }
+      }}
       className={cn(
         "inline-flex items-center justify-center rounded-sm px-4 py-2 text-sm font-medium",
-        "bg-slate-100 dark:bg-[#1f2937] text-slate-900 dark:text-white",
+        "bg-slate-100 text-slate-900 dark:bg-[#1f2937] dark:text-white",
         "hover:bg-slate-200 dark:hover:bg-[#161b22]",
         "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+        "disabled:cursor-not-allowed disabled:opacity-50",
         "transition-colors",
-        className
+        className,
       )}
       {...props}
     >
-      {children || "Close"}
+      {children ?? "Close"}
     </button>
   );
 };
 
 Sheet.Content = function SheetContent({ children, className, ...props }: SheetContentProps) {
-  const { open, onOpenChange, side, size } = useSheetContext();
+  const { open, onOpenChange, side, size, closeDisabled } = useSheetContext();
   const { mounted, visible } = useAnimatedMount(open, 300);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Freeze children snapshot while open so exit animations never flash empty content
+  const [frozenChildren, setFrozenChildren] = useState<ReactNode>(children);
+  if (open && !Object.is(frozenChildren, children)) {
+    setFrozenChildren(children);
+  }
+  const activeChildren = open ? children : frozenChildren;
+
+  // Ref-counted body scroll lock
   useEffect(() => {
     if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
+
+  // Escape key & focus trap
+  useEffect(() => {
+    if (!open) return;
+
     const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (!closeDisabled) {
+          e.stopPropagation();
+          onOpenChange(false);
+        }
+        return;
+      }
+
       if (e.key === "Tab" && panelRef.current) {
         const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
         );
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        const isInside = active ? panelRef.current.contains(active) : false;
+
+        if (!isInside) {
+          e.preventDefault();
+          first?.focus();
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first?.focus();
         }
       }
     };
+
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
-  }, [open]);
+  }, [open, closeDisabled, onOpenChange]);
 
-  if (!mounted) return null;
+  if (!mounted || typeof document === "undefined") return null;
 
   const { panel, hidden } = SIDE_CLASSES[side];
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex">
+    <div
+      aria-hidden={!open || undefined}
+      className={cn("fixed inset-0 z-50 flex", !open && "pointer-events-none")}
+    >
       {/* Backdrop */}
       <div
+        aria-hidden="true"
         className={cn(
           "absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity duration-300",
-          visible ? "opacity-100" : "opacity-0"
+          visible ? "opacity-100" : "pointer-events-none opacity-0",
         )}
-        onClick={() => onOpenChange(false)}
+        onClick={() => {
+          if (!closeDisabled) onOpenChange(false);
+        }}
       />
 
       {/* Panel */}
@@ -8158,6 +15530,7 @@ Sheet.Content = function SheetContent({ children, className, ...props }: SheetCo
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
         className={cn(
           "absolute flex flex-col bg-white dark:bg-[#161b22]",
           "border-slate-200 dark:border-[#1f2937]",
@@ -8168,57 +15541,63 @@ Sheet.Content = function SheetContent({ children, className, ...props }: SheetCo
           "shadow-2xl shadow-black/20",
           "transition-transform duration-300 ease-in-out",
           side === "top" || side === "bottom"
-            ? \`w-full \${HEIGHT_CLASSES[size]}\`
-            : \`h-full \${WIDTH_CLASSES[size]}\`,
+            ? ["w-full", HEIGHT_CLASSES[size]]
+            : ["h-full", WIDTH_CLASSES[size]],
           panel,
-          visible ? "translate-x-0 translate-y-0" : hidden,
-          className
+          visible ? "translate-x-0 translate-y-0" : ["pointer-events-none", hidden],
+          className,
         )}
       >
         {/* Close button */}
         <button
-          onClick={() => onOpenChange(false)}
-          className="absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1f2937] hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+          type="button"
+          disabled={closeDisabled}
+          onClick={() => {
+            if (!closeDisabled) onOpenChange(false);
+          }}
+          className={cn(
+            "absolute right-4 top-4 z-10 rounded-lg p-1.5 text-slate-400 transition-colors",
+            "hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+            "disabled:cursor-not-allowed disabled:opacity-50",
+          )}
           aria-label="Close sheet"
         >
-          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none">
-            <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <svg className="h-4 w-4" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M12 4L4 12M4 4l8 8"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
 
         <div className="flex-1 overflow-y-auto px-6 py-4" {...props}>
-          {children}
+          {activeChildren}
         </div>
       </div>
     </div>,
-    document.body
+    document.body,
   );
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export function Sheet({ open, onOpenChange, side = "right", size = "md", children }: SheetProps) {
-  useEffect(() => {
-    if (!open) return;
-
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onOpenChange(false);
-    };
-
-    document.addEventListener("keydown", handleKey);
-    document.body.style.overflow = "hidden";
-
-    return () => {
-      document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = "";
-    };
-  }, [open, onOpenChange]);
-
-  return (
-    <SheetContext.Provider value={{ open, onOpenChange, side, size }}>
-      {children}
-    </SheetContext.Provider>
+export function Sheet({
+  open,
+  onOpenChange,
+  side = "right",
+  size = "md",
+  closeDisabled = false,
+  children,
+}: SheetProps) {
+  const contextValue = useMemo<SheetContextValue>(
+    () => ({ open, onOpenChange, side, size, closeDisabled }),
+    [open, onOpenChange, side, size, closeDisabled],
   );
+
+  return <SheetContext.Provider value={contextValue}>{children}</SheetContext.Provider>;
 }`,
   "Skeleton": `import { cn } from "@/lib/utils";
 
@@ -8352,14 +15731,559 @@ export function Spinner({ size = "md", variant = "default", label }: SpinnerProp
     </div>
   );
 }`,
+  "Stepper": `"use client";
+
+import {
+  forwardRef,
+  type HTMLAttributes,
+  type ReactNode,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type StepperOrientation = "vertical" | "horizontal";
+export type StepperSize = "sm" | "md" | "lg";
+export type StepperStepStatus = "completed" | "in_progress" | "pending" | "error";
+
+export interface StepperStep {
+  id: string;
+  title: string;
+  description?: string;
+  icon?: ReactNode;
+  optional?: boolean;
+  status?: StepperStepStatus;
+  meta?: ReactNode;
+}
+
+export interface StepperProps
+  extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect"> {
+  steps: StepperStep[];
+  currentStep: number;
+  onStepClick?: (stepIndex: number) => void;
+  orientation?: StepperOrientation;
+  size?: StepperSize;
+  allowClickUpcoming?: boolean;
+  showProgressHeader?: boolean;
+  headerTitle?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const SIZE_CLASSES: Record<
+  StepperSize,
+  {
+    circle: string;
+    checkIcon: string;
+    title: string;
+    description: string;
+    verticalRow: string;
+    verticalConnectorMargin: string;
+    horizontalConnectorTop: string;
+  }
+> = {
+  sm: {
+    circle: "h-6 w-6 text-xs",
+    checkIcon: "h-3.5 w-3.5",
+    title: "text-xs",
+    description: "text-[11px]",
+    verticalRow: "gap-2.5 p-2",
+    verticalConnectorMargin: "ml-5",
+    horizontalConnectorTop: "mt-3",
+  },
+  md: {
+    circle: "h-8 w-8 text-xs",
+    checkIcon: "h-4 w-4",
+    title: "text-sm",
+    description: "text-xs",
+    verticalRow: "gap-3 p-3",
+    verticalConnectorMargin: "ml-7",
+    horizontalConnectorTop: "mt-4",
+  },
+  lg: {
+    circle: "h-10 w-10 text-sm",
+    checkIcon: "h-5 w-5",
+    title: "text-base",
+    description: "text-xs",
+    verticalRow: "gap-3.5 p-3.5",
+    verticalConnectorMargin: "ml-8",
+    horizontalConnectorTop: "mt-5",
+  },
+};
+
+function CheckIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M3.5 8.5L6.5 11.5L12.5 4.5"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ErrorIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 4.25V8.75M8 11.5V11.75"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+interface ResolvedStepState {
+  isCompleted: boolean;
+  isInProgress: boolean;
+  isError: boolean;
+  isUpcoming: boolean;
+  isCurrent: boolean;
+}
+
+function resolveStepState(
+  step: StepperStep,
+  index: number,
+  currentStep: number,
+): ResolvedStepState {
+  if (step.status !== undefined) {
+    const isCompleted = step.status === "completed";
+    const isInProgress = step.status === "in_progress";
+    const isError = step.status === "error";
+    const isUpcoming = step.status === "pending";
+    const isCurrent = isInProgress || (isError && index === currentStep);
+
+    return { isCompleted, isInProgress, isError, isUpcoming, isCurrent };
+  }
+
+  const isCompleted = index < currentStep;
+  const isCurrent = index === currentStep;
+  const isUpcoming = index > currentStep;
+
+  return {
+    isCompleted,
+    isInProgress: false,
+    isError: false,
+    isUpcoming,
+    isCurrent,
+  };
+}
+
+function StepIndicator({
+  step,
+  index,
+  state,
+  circleClass,
+  iconClass,
+}: {
+  step: StepperStep;
+  index: number;
+  state: ResolvedStepState;
+  circleClass: string;
+  iconClass: string;
+}) {
+  const { isCompleted, isInProgress, isError, isUpcoming, isCurrent } = state;
+
+  return (
+    <span
+      className={cn(
+        "relative flex shrink-0 items-center justify-center rounded-full font-bold transition-all",
+        circleClass,
+        isCompleted && "bg-emerald-500 text-white",
+        isError &&
+          "border-2 border-red-500 bg-red-50 text-red-600 ring-4 ring-red-500/15 dark:border-red-500 dark:bg-red-950/40 dark:text-red-400",
+        !isError &&
+          (isCurrent || isInProgress) &&
+          "bg-primary text-white ring-4 ring-primary/15",
+        isUpcoming &&
+          "border border-slate-200 bg-slate-50 text-slate-500 dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-slate-400",
+      )}
+    >
+      {isInProgress && (
+        <span
+          aria-hidden="true"
+          data-stepper-pulse="true"
+          className="absolute -right-0.5 -top-0.5 flex h-2.5 w-2.5"
+        >
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+          <span className="relative inline-flex h-2.5 w-2.5 rounded-full border border-white bg-primary dark:border-[#161b22]" />
+        </span>
+      )}
+      {isCompleted ? (
+        <CheckIcon className={iconClass} />
+      ) : isError ? (
+        step.icon ?? <ErrorIcon className={iconClass} />
+      ) : (
+        step.icon ?? <span>{index + 1}</span>
+      )}
+    </span>
+  );
+}
+
+function renderStepMeta(meta: ReactNode, orientation: StepperOrientation) {
+  if (meta === undefined || meta === null) return null;
+
+  const isPrimitive = typeof meta === "string" || typeof meta === "number";
+
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center",
+        orientation === "vertical" && "ml-auto",
+        isPrimitive &&
+          "rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:bg-[#1f2937] dark:text-slate-300",
+      )}
+    >
+      {meta}
+    </span>
+  );
+}
+
+function getTitleToneClass(state: ResolvedStepState, vertical: boolean) {
+  if (state.isError) return "font-semibold text-red-600 dark:text-red-400";
+  if (state.isCurrent || state.isInProgress) return "font-semibold text-primary";
+  if (state.isCompleted) return "font-semibold text-slate-900 dark:text-white";
+  return vertical
+    ? "font-medium text-slate-500 dark:text-slate-400"
+    : "text-slate-500 dark:text-slate-400";
+}
+
+function getConnectorToneClass(state: ResolvedStepState) {
+  if (state.isError) return "bg-red-500 dark:bg-red-500/80";
+  if (state.isCompleted) return "bg-emerald-500";
+  return "bg-slate-200 dark:bg-[#1f2937]";
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const Stepper = forwardRef<HTMLDivElement, StepperProps>(
+  function StepperRoot(
+    {
+      steps,
+      currentStep,
+      onStepClick,
+      orientation = "horizontal",
+      size = "md",
+      allowClickUpcoming = false,
+      showProgressHeader = false,
+      headerTitle = "Progress",
+      className,
+      ...props
+    },
+    ref,
+  ) {
+    const totalSteps = steps.length;
+    const clampedStepNumber =
+      totalSteps > 0
+        ? Math.min(totalSteps, Math.max(1, currentStep + 1))
+        : 0;
+    const progressPercent =
+      totalSteps > 0
+        ? Math.min(
+            100,
+            Math.max(0, Math.round(((currentStep + 1) / totalSteps) * 100)),
+          )
+        : 0;
+
+    const s = SIZE_CLASSES[size];
+    const isInteractive = onStepClick !== undefined;
+
+    return (
+      <div
+        ref={ref}
+        className={cn("flex w-full flex-col", className)}
+        {...props}
+      >
+        {/* Optional Progress Header */}
+        {showProgressHeader && totalSteps > 0 && (
+          <div className="mb-4 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-[#1f2937] dark:bg-[#161b22]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                  {headerTitle}
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
+                  Step {clampedStepNumber} of {totalSteps}
+                </p>
+              </div>
+              <span className="inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary dark:bg-primary/20">
+                {progressPercent}%
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={headerTitle}
+              aria-valuenow={progressPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2937]"
+            >
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-300"
+                style={{ width: \`\${progressPercent}%\` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Vertical Layout */}
+        {orientation === "vertical" ? (
+          <nav aria-label="Progress steps" className="flex flex-col">
+            <ol className="flex flex-col">
+              {steps.map((step, index) => {
+                const state = resolveStepState(step, index, currentStep);
+                const isStepDisabled = state.isUpcoming && !allowClickUpcoming;
+
+                const indicator = (
+                  <StepIndicator
+                    step={step}
+                    index={index}
+                    state={state}
+                    circleClass={s.circle}
+                    iconClass={s.checkIcon}
+                  />
+                );
+
+                const textContent = (
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          "truncate leading-snug",
+                          s.title,
+                          getTitleToneClass(state, true),
+                        )}
+                      >
+                        {step.title}
+                      </span>
+                      {step.optional && (
+                        <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-[#1f2937] dark:text-slate-400">
+                          Optional
+                        </span>
+                      )}
+                      {renderStepMeta(step.meta, "vertical")}
+                    </span>
+                    {step.description && (
+                      <span
+                        className={cn(
+                          "mt-0.5 block truncate text-slate-500 dark:text-slate-400",
+                          s.description,
+                        )}
+                      >
+                        {step.description}
+                      </span>
+                    )}
+                  </span>
+                );
+
+                const rowClasses = cn(
+                  "flex w-full items-start rounded-xl border border-transparent text-left transition-all",
+                  s.verticalRow,
+                  state.isError &&
+                    "border-red-200 bg-red-50/70 dark:border-red-900/60 dark:bg-red-950/20",
+                  !state.isError &&
+                    (state.isCurrent || state.isInProgress) &&
+                    "border-primary/30 bg-primary/5 dark:border-primary/40 dark:bg-primary/10",
+                  isInteractive &&
+                    !isStepDisabled &&
+                    !state.isCurrent &&
+                    !state.isInProgress &&
+                    !state.isError &&
+                    "cursor-pointer hover:bg-slate-50 dark:hover:bg-[#161b22]",
+                  isInteractive &&
+                    !isStepDisabled &&
+                    state.isError &&
+                    "cursor-pointer hover:bg-red-50 dark:hover:bg-red-950/30",
+                  isInteractive &&
+                    isStepDisabled &&
+                    "cursor-not-allowed opacity-60",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                );
+
+                return (
+                  <li key={step.id} className="flex flex-col">
+                    {isInteractive ? (
+                      <button
+                        type="button"
+                        disabled={isStepDisabled}
+                        aria-current={state.isCurrent ? "step" : undefined}
+                        onClick={() => {
+                          if (!isStepDisabled) {
+                            onStepClick(index);
+                          }
+                        }}
+                        className={rowClasses}
+                      >
+                        {indicator}
+                        {textContent}
+                      </button>
+                    ) : (
+                      <div
+                        aria-current={state.isCurrent ? "step" : undefined}
+                        className={rowClasses}
+                      >
+                        {indicator}
+                        {textContent}
+                      </div>
+                    )}
+
+                    {index < totalSteps - 1 && (
+                      <div
+                        aria-hidden="true"
+                        className={cn(
+                          "my-0.5 h-3 w-0.5 rounded-full transition-colors",
+                          s.verticalConnectorMargin,
+                          getConnectorToneClass(state),
+                        )}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        ) : (
+          /* Horizontal Layout */
+          <nav aria-label="Progress steps" className="w-full overflow-x-auto">
+            <ol className="flex w-full min-w-max items-start sm:min-w-0">
+              {steps.map((step, index) => {
+                const state = resolveStepState(step, index, currentStep);
+                const isStepDisabled = state.isUpcoming && !allowClickUpcoming;
+                const isLast = index === totalSteps - 1;
+
+                const stepNode = (
+                  <>
+                    <StepIndicator
+                      step={step}
+                      index={index}
+                      state={state}
+                      circleClass={s.circle}
+                      iconClass={s.checkIcon}
+                    />
+                    <span className="mt-2 flex flex-col items-center text-center">
+                      <span className="flex flex-wrap items-center justify-center gap-1.5">
+                        <span
+                          className={cn(
+                            "font-medium leading-snug",
+                            s.title,
+                            getTitleToneClass(state, false),
+                          )}
+                        >
+                          {step.title}
+                        </span>
+                        {renderStepMeta(step.meta, "horizontal")}
+                      </span>
+                      {step.optional && (
+                        <span className="mt-0.5 text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                          Optional
+                        </span>
+                      )}
+                      {step.description && (
+                        <span
+                          className={cn(
+                            "mt-0.5 max-w-[140px] truncate text-slate-500 dark:text-slate-400",
+                            s.description,
+                          )}
+                        >
+                          {step.description}
+                        </span>
+                      )}
+                    </span>
+                  </>
+                );
+
+                const buttonClasses = cn(
+                  "flex flex-col items-center rounded-xl px-2 py-1 transition-colors",
+                  isInteractive &&
+                    !isStepDisabled &&
+                    "cursor-pointer hover:bg-slate-50 dark:hover:bg-[#161b22]",
+                  isInteractive &&
+                    isStepDisabled &&
+                    "cursor-not-allowed opacity-60",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                );
+
+                return (
+                  <li
+                    key={step.id}
+                    className={cn(
+                      "flex items-start",
+                      !isLast ? "flex-1" : "shrink-0",
+                    )}
+                  >
+                    {isInteractive ? (
+                      <button
+                        type="button"
+                        disabled={isStepDisabled}
+                        aria-current={state.isCurrent ? "step" : undefined}
+                        onClick={() => {
+                          if (!isStepDisabled) {
+                            onStepClick(index);
+                          }
+                        }}
+                        className={buttonClasses}
+                      >
+                        {stepNode}
+                      </button>
+                    ) : (
+                      <div
+                        aria-current={state.isCurrent ? "step" : undefined}
+                        className={buttonClasses}
+                      >
+                        {stepNode}
+                      </div>
+                    )}
+
+                    {!isLast && (
+                      <div
+                        aria-hidden="true"
+                        className={cn(
+                          "mx-2 h-0.5 min-w-6 flex-1 rounded-full transition-colors",
+                          s.horizontalConnectorTop,
+                          getConnectorToneClass(state),
+                        )}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        )}
+      </div>
+    );
+  },
+);`,
   "Switch": `"use client";
 
-import { useMemo, useState } from "react";
+import {
+  forwardRef,
+  useId,
+  useMemo,
+  useState,
+  type ButtonHTMLAttributes,
+} from "react";
 import { cn } from "@/lib/utils";
 
 export type SwitchSize = "sm" | "md" | "lg";
 
-export interface SwitchProps {
+export interface SwitchProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
   checked?: boolean;
   defaultChecked?: boolean;
   onChange?: (checked: boolean) => void;
@@ -8382,69 +16306,109 @@ const THUMB_SIZES: Record<SwitchSize, string> = {
   lg: "h-6 w-6 data-[checked=true]:translate-x-7",
 };
 
-export function Switch({
-  checked,
-  defaultChecked = false,
-  onChange,
-  disabled = false,
-  size = "md",
-  label,
-  description,
-  className,
-}: SwitchProps) {
-  const [internal, setInternal] = useState(defaultChecked);
-  const isControlled = checked !== undefined;
-  const isOn = isControlled ? checked : internal;
+export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(
+  function SwitchRoot(
+    {
+      checked,
+      defaultChecked = false,
+      onChange,
+      disabled = false,
+      size = "md",
+      label,
+      description,
+      className,
+      id,
+      onClick,
+      "aria-label": ariaLabel,
+      ...props
+    },
+    ref,
+  ) {
+    const [internal, setInternal] = useState(defaultChecked);
+    const generatedId = useId();
+    const switchId = id ?? (label ? generatedId : undefined);
+    const descriptionId =
+      description && switchId ? \`\${switchId}-description\` : undefined;
 
-  const stateLabel = useMemo(() => (isOn ? "enabled" : "disabled"), [isOn]);
+    const isControlled = checked !== undefined;
+    const isOn = isControlled ? checked : internal;
 
-  const toggle = () => {
-    if (disabled) return;
-    const next = !isOn;
-    if (!isControlled) setInternal(next);
-    onChange?.(next);
-  };
+    const stateLabel = useMemo(() => (isOn ? "enabled" : "disabled"), [isOn]);
 
-  return (
-    <div className={cn("inline-flex items-start gap-3", className)}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={isOn}
-        aria-label={label ?? "Switch"}
-        aria-disabled={disabled}
-        data-state={isOn ? "checked" : "unchecked"}
-        onClick={toggle}
-        className={cn(
-          "relative shrink-0 rounded-full p-0.5 transition-all outline-hidden",
-          "focus-visible:ring-2 focus-visible:ring-primary/40",
-          TRACK_SIZES[size],
-          isOn ? "bg-primary" : "bg-slate-300 dark:bg-slate-700",
-          disabled && "cursor-not-allowed opacity-50"
-        )}
-      >
-        <span
-          data-checked={isOn}
+    const toggle = () => {
+      if (disabled) return;
+      const next = !isOn;
+      if (!isControlled) setInternal(next);
+      onChange?.(next);
+    };
+
+    return (
+      <div className={cn("inline-flex items-start gap-3", className)}>
+        <button
+          ref={ref}
+          id={switchId}
+          type="button"
+          role="switch"
+          disabled={disabled}
+          aria-checked={isOn}
+          aria-label={
+            ariaLabel ??
+            (!label && !id && !props["aria-labelledby"] ? "Switch" : undefined)
+          }
+          aria-describedby={props["aria-describedby"] ?? descriptionId}
+          aria-disabled={disabled}
+          data-state={isOn ? "checked" : "unchecked"}
+          onClick={(event) => {
+            onClick?.(event);
+            if (!event.defaultPrevented) {
+              toggle();
+            }
+          }}
           className={cn(
-            "block rounded-full bg-white shadow-sm transition-transform duration-200",
-            THUMB_SIZES[size]
+            "relative shrink-0 rounded-full p-0.5 transition-all outline-hidden",
+            "focus-visible:ring-2 focus-visible:ring-primary/40",
+            TRACK_SIZES[size],
+            isOn ? "bg-primary" : "bg-slate-300 dark:bg-slate-700",
+            disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
           )}
-        />
-      </button>
+          {...props}
+        >
+          <span
+            data-checked={isOn}
+            className={cn(
+              "block rounded-full bg-white shadow-sm transition-transform duration-200",
+              THUMB_SIZES[size],
+            )}
+          />
+        </button>
 
-      {(label ?? description) && (
-        <div className="min-w-0">
-          {label && <p className="text-sm font-medium text-slate-900 dark:text-white">{label}</p>}
-          {description && (
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {description} ({stateLabel})
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}`,
+        {(label ?? description) && (
+          <div className="min-w-0">
+            {label && (
+              <label
+                htmlFor={switchId}
+                className={cn(
+                  "block text-sm font-medium text-slate-900 dark:text-white",
+                  disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                )}
+              >
+                {label}
+              </label>
+            )}
+            {description && (
+              <p
+                id={descriptionId}
+                className="mt-0.5 text-xs text-slate-500 dark:text-slate-400"
+              >
+                {description} ({stateLabel})
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  },
+);`,
   "Table": `import {
   type HTMLAttributes,
   type TdHTMLAttributes,
@@ -8885,6 +16849,1752 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     </div>
   );
 });`,
+  "TimePicker": `"use client";
+
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type InputHTMLAttributes,
+  type PointerEvent as ReactPointerEvent,
+  type TouchEvent,
+} from "react";
+import { cn } from "@/lib/utils";
+import { AdaptivePopover } from "./AdaptivePopover";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type TimePickerSize = "sm" | "md" | "lg";
+export type TimePickerFormat = "24h" | "12h";
+
+export interface TimePickerProps
+  extends Omit<
+    InputHTMLAttributes<HTMLInputElement>,
+    "size" | "value" | "defaultValue" | "onChange" | "type"
+  > {
+  label?: string;
+  description?: string;
+  error?: string;
+  value?: string;
+  defaultValue?: string;
+  onChange?: (value: string) => void;
+  placeholder?: string;
+  size?: TimePickerSize;
+  format?: TimePickerFormat;
+  hourStep?: number;
+  minuteStep?: number;
+  presets?: string[];
+  clearable?: boolean;
+  mobileTitle?: string;
+}
+
+// ─── Constants & Viewport Detection ───────────────────────────────────────────
+
+const DEFAULT_PRESETS = ["08:00", "09:00", "12:00", "15:00", "19:00"];
+
+const SIZE_CLASSES: Record<
+  TimePickerSize,
+  { container: string; input: string; label: string; icon: string }
+> = {
+  sm: {
+    container: "h-8",
+    input: "px-3 text-xs",
+    label: "text-xs",
+    icon: "h-3.5 w-3.5",
+  },
+  md: {
+    container: "h-10",
+    input: "px-3.5 text-sm",
+    label: "text-sm",
+    icon: "h-4 w-4",
+  },
+  lg: {
+    container: "h-12",
+    input: "px-4 text-base",
+    label: "text-sm",
+    icon: "h-4.5 w-4.5",
+  },
+};
+
+const DESKTOP_MEDIA_QUERY = "(min-width: 640px)";
+
+function subscribeDesktopMedia(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
+function getDesktopSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return true;
+  }
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function getDesktopServerSnapshot(): boolean {
+  return true;
+}
+
+function useIsDesktop(): boolean {
+  return useSyncExternalStore(
+    subscribeDesktopMedia,
+    getDesktopSnapshot,
+    getDesktopServerSnapshot,
+  );
+}
+
+// ─── Time Parsing & Formatting Utilities ──────────────────────────────────────
+
+export function parseTimeHHmm(
+  raw: string,
+): { hour: number; minute: number } | undefined {
+  const trimmed = raw.trim();
+  const match = /^(\\d{1,2}):(\\d{2})$/.exec(trimmed);
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (
+    Number.isNaN(hour) ||
+    Number.isNaN(minute) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59
+  ) {
+    return undefined;
+  }
+  return { hour, minute };
+}
+
+export function formatTimeDisplay(
+  value: string,
+  format: TimePickerFormat,
+): string {
+  const parsed = parseTimeHHmm(value);
+  if (!parsed) return value;
+
+  const mm = String(parsed.minute).padStart(2, "0");
+  if (format === "24h") {
+    return \`\${String(parsed.hour).padStart(2, "0")}:\${mm}\`;
+  }
+
+  const period = parsed.hour >= 12 ? "PM" : "AM";
+  const hour12 = parsed.hour % 12 === 0 ? 12 : parsed.hour % 12;
+  return \`\${String(hour12).padStart(2, "0")}:\${mm} \${period}\`;
+}
+
+export function sanitizeTimeInput(raw: string, prev = ""): string {
+  const cleaned = raw.replace(/\\./g, ":").replace(/[^0-9:]/g, "");
+
+  if (cleaned.includes(":")) {
+    const colonIdx = cleaned.indexOf(":");
+    const hoursPart = cleaned.slice(0, colonIdx).slice(0, 2);
+    const minsPart = cleaned
+      .slice(colonIdx + 1)
+      .replace(/:/g, "")
+      .slice(0, 2);
+    return \`\${hoursPart}:\${minsPart}\`;
+  }
+
+  const digits = cleaned.slice(0, 4);
+  const justDeletedColon =
+    prev.includes(":") && prev.replace(/:/g, "") === digits;
+
+  if (digits.length > 2 && !justDeletedColon) {
+    return \`\${digits.slice(0, 2)}:\${digits.slice(2, 4)}\`;
+  }
+
+  return digits;
+}
+
+export function normalizeTimeInput(raw: string, fallback = ""): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const meridiemMatch = /^(\\d{1,2})(?::(\\d{1,2}))?\\s*(am|pm)$/i.exec(trimmed);
+  if (meridiemMatch) {
+    let h = Math.min(12, Math.max(1, Number(meridiemMatch[1])));
+    const m = Math.min(59, Math.max(0, Number(meridiemMatch[2] ?? "0")));
+    const isPm = meridiemMatch[3]?.toLowerCase() === "pm";
+    if (isPm && h < 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+    return \`\${String(h).padStart(2, "0")}:\${String(m).padStart(2, "0")}\`;
+  }
+
+  const colonMatch = /^(\\d{1,2}):(\\d{0,2})$/.exec(trimmed);
+  if (colonMatch) {
+    const h = Math.min(23, Math.max(0, Number(colonMatch[1] || "0")));
+    const m = Math.min(59, Math.max(0, Number(colonMatch[2] || "0")));
+    return \`\${String(h).padStart(2, "0")}:\${String(m).padStart(2, "0")}\`;
+  }
+
+  const digitsOnly = /^\\d{1,4}$/.exec(trimmed);
+  if (digitsOnly) {
+    let hNum = 0;
+    let mNum = 0;
+    if (trimmed.length <= 2) {
+      hNum = Number(trimmed);
+      mNum = 0;
+    } else if (trimmed.length === 3) {
+      hNum = Number(trimmed.slice(0, 1));
+      mNum = Number(trimmed.slice(1, 3));
+    } else {
+      hNum = Number(trimmed.slice(0, 2));
+      mNum = Number(trimmed.slice(2, 4));
+    }
+    const h = Math.min(23, Math.max(0, hNum));
+    const m = Math.min(59, Math.max(0, mNum));
+    return \`\${String(h).padStart(2, "0")}:\${String(m).padStart(2, "0")}\`;
+  }
+
+  return fallback;
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export const TimePicker = forwardRef<HTMLInputElement, TimePickerProps>(
+  function TimePickerRoot(
+    {
+      label,
+      description,
+      error,
+      value,
+      defaultValue,
+      onChange,
+      placeholder = "Select time",
+      size = "md",
+      format = "24h",
+      hourStep = 1,
+      minuteStep = 1,
+      presets = DEFAULT_PRESETS,
+      clearable = true,
+      mobileTitle,
+      disabled,
+      name,
+      id,
+      className,
+      "aria-describedby": ariaDescribedBy,
+      "aria-invalid": ariaInvalid,
+      ...rest
+    },
+    ref,
+  ) {
+    const isDesktop = useIsDesktop();
+    const [open, setOpen] = useState(false);
+    const [internalValue, setInternalValue] = useState<string>(
+      defaultValue ?? "",
+    );
+    const [isFocused, setIsFocused] = useState(false);
+    const [draftText, setDraftText] = useState<string>("");
+    const [activeDialField, setActiveDialField] = useState<
+      "hour" | "minute" | null
+    >(null);
+    const [hourBuffer, setHourBuffer] = useState<string | null>(null);
+    const [minuteBuffer, setMinuteBuffer] = useState<string | null>(null);
+
+    const anchorRef = useRef<HTMLDivElement>(null);
+    const hourInputRef = useRef<HTMLInputElement>(null);
+    const minuteInputRef = useRef<HTMLInputElement>(null);
+    const dialTouchRef = useRef<{
+      field: "hour" | "minute";
+      startY: number;
+      lastY: number;
+      pointerId: number | null;
+      swiped: boolean;
+    } | null>(null);
+    const suppressDialFocusRef = useRef(false);
+    const popoverId = useId();
+
+    const isControlled = value !== undefined;
+    const currentValue = isControlled ? value : internalValue;
+    const parsedValue = useMemo(
+      () => parseTimeHHmm(currentValue),
+      [currentValue],
+    );
+
+    const selectedHour24 = parsedValue?.hour;
+    const selectedMinute = parsedValue?.minute;
+    const activePeriod: "AM" | "PM" =
+      selectedHour24 !== undefined && selectedHour24 >= 12 ? "PM" : "AM";
+
+    const safeHourStep = Math.max(1, Math.min(12, Math.floor(hourStep) || 1));
+    const safeStep = Math.max(1, Math.min(30, Math.floor(minuteStep) || 1));
+
+    const formattedDialHour = useMemo(() => {
+      if (selectedHour24 === undefined) return "";
+      if (format === "24h") {
+        return String(selectedHour24).padStart(2, "0");
+      }
+      const h12 = selectedHour24 % 12 === 0 ? 12 : selectedHour24 % 12;
+      return String(h12).padStart(2, "0");
+    }, [selectedHour24, format]);
+
+    const formattedDialMinute = useMemo(() => {
+      if (selectedMinute === undefined) return "";
+      return String(selectedMinute).padStart(2, "0");
+    }, [selectedMinute]);
+
+    const dialHourDisplay = hourBuffer !== null ? hourBuffer : formattedDialHour;
+    const dialMinuteDisplay =
+      minuteBuffer !== null ? minuteBuffer : formattedDialMinute;
+
+    const handlePopoverOpenChange = useCallback((nextOpen: boolean) => {
+      setOpen(nextOpen);
+      if (!nextOpen) {
+        setActiveDialField(null);
+        setHourBuffer(null);
+        setMinuteBuffer(null);
+      }
+    }, []);
+
+    const commitValue = useCallback(
+      (next: string) => {
+        if (!isControlled) {
+          setInternalValue(next);
+        }
+        onChange?.(next);
+      },
+      [isControlled, onChange],
+    );
+
+    const commitDraft = useCallback(
+      (rawDraft: string) => {
+        const normalized = normalizeTimeInput(rawDraft, currentValue);
+        setDraftText(normalized);
+        if (normalized !== currentValue) {
+          commitValue(normalized);
+        }
+      },
+      [currentValue, commitValue],
+    );
+
+    const handleHourSelect = useCallback(
+      (hour24: number) => {
+        const hh = String(hour24).padStart(2, "0");
+        const mm =
+          selectedMinute !== undefined
+            ? String(selectedMinute).padStart(2, "0")
+            : "00";
+        const next = \`\${hh}:\${mm}\`;
+        setDraftText(next);
+        commitValue(next);
+      },
+      [selectedMinute, commitValue],
+    );
+
+    const commitDialHour = useCallback(
+      (rawDigits: string) => {
+        if (!rawDigits) return;
+        const parsedNum = Number(rawDigits);
+        if (Number.isNaN(parsedNum)) return;
+
+        let hour24: number;
+        if (format === "24h") {
+          hour24 = Math.min(23, Math.max(0, parsedNum));
+        } else {
+          const clamped12 = Math.min(12, Math.max(1, parsedNum));
+          if (activePeriod === "PM") {
+            hour24 = clamped12 === 12 ? 12 : clamped12 + 12;
+          } else {
+            hour24 = clamped12 === 12 ? 0 : clamped12;
+          }
+        }
+        handleHourSelect(hour24);
+      },
+      [format, activePeriod, handleHourSelect],
+    );
+
+    const commitDialMinute = useCallback(
+      (rawDigits: string) => {
+        if (!rawDigits) return;
+        const parsedNum = Number(rawDigits);
+        if (Number.isNaN(parsedNum)) return;
+
+        const minute = Math.min(59, Math.max(0, parsedNum));
+        const hh =
+          selectedHour24 !== undefined
+            ? String(selectedHour24).padStart(2, "0")
+            : activePeriod === "PM" && format === "12h"
+              ? "12"
+              : "00";
+        const next = \`\${hh}:\${String(minute).padStart(2, "0")}\`;
+        setDraftText(next);
+        commitValue(next);
+      },
+      [selectedHour24, activePeriod, format, commitValue],
+    );
+
+    const stepHour = useCallback(
+      (delta: 1 | -1) => {
+        setHourBuffer(null);
+        let nextHour24: number;
+        if (format === "24h") {
+          const baseHour = selectedHour24 ?? 0;
+          nextHour24 = (((baseHour + delta * safeHourStep) % 24) + 24) % 24;
+        } else {
+          const baseHour12 =
+            selectedHour24 === undefined
+              ? 12
+              : selectedHour24 % 12 === 0
+                ? 12
+                : selectedHour24 % 12;
+          const nextHour12 =
+            ((((baseHour12 - 1 + delta * safeHourStep) % 12) + 12) % 12) + 1;
+          if (activePeriod === "PM") {
+            nextHour24 = nextHour12 === 12 ? 12 : nextHour12 + 12;
+          } else {
+            nextHour24 = nextHour12 === 12 ? 0 : nextHour12;
+          }
+        }
+        handleHourSelect(nextHour24);
+      },
+      [format, selectedHour24, safeHourStep, activePeriod, handleHourSelect],
+    );
+
+    const stepMinute = useCallback(
+      (delta: 1 | -1) => {
+        setMinuteBuffer(null);
+        const baseMinute = selectedMinute ?? 0;
+        const nextMinute = (((baseMinute + delta * safeStep) % 60) + 60) % 60;
+        const hh =
+          selectedHour24 !== undefined
+            ? String(selectedHour24).padStart(2, "0")
+            : activePeriod === "PM" && format === "12h"
+              ? "12"
+              : "00";
+        const next = \`\${hh}:\${String(nextMinute).padStart(2, "0")}\`;
+        setDraftText(next);
+        commitValue(next);
+      },
+      [
+        selectedMinute,
+        safeStep,
+        selectedHour24,
+        activePeriod,
+        format,
+        commitValue,
+      ],
+    );
+
+    const handleHourInputChange = useCallback(
+      (raw: string) => {
+        const cleaned = raw.replace(/\\D/g, "");
+        let digits = cleaned;
+
+        if (
+          hourBuffer === null &&
+          formattedDialHour &&
+          cleaned.length > 2 &&
+          cleaned.startsWith(formattedDialHour)
+        ) {
+          digits = cleaned.slice(formattedDialHour.length);
+        }
+
+        digits = digits.slice(0, 2);
+
+        if (digits.length === 2) {
+          commitDialHour(digits);
+          setHourBuffer(null);
+          setMinuteBuffer(null);
+          minuteInputRef.current?.focus();
+        } else {
+          setHourBuffer(digits);
+        }
+      },
+      [hourBuffer, formattedDialHour, commitDialHour],
+    );
+
+    const handleMinuteInputChange = useCallback(
+      (raw: string) => {
+        const cleaned = raw.replace(/\\D/g, "");
+        let digits = cleaned;
+
+        if (
+          minuteBuffer === null &&
+          formattedDialMinute &&
+          cleaned.length > 2 &&
+          cleaned.startsWith(formattedDialMinute)
+        ) {
+          digits = cleaned.slice(formattedDialMinute.length);
+        }
+
+        digits = digits.slice(0, 2);
+
+        if (digits.length === 2) {
+          commitDialMinute(digits);
+          setMinuteBuffer(null);
+        } else {
+          setMinuteBuffer(digits);
+        }
+      },
+      [minuteBuffer, formattedDialMinute, commitDialMinute],
+    );
+
+    const handlePeriodSelect = useCallback(
+      (targetPeriod: "AM" | "PM") => {
+        setHourBuffer(null);
+        setMinuteBuffer(null);
+        const baseHour = selectedHour24 ?? (targetPeriod === "PM" ? 12 : 9);
+        let nextHour = baseHour;
+        if (targetPeriod === "PM" && baseHour < 12) {
+          nextHour = baseHour + 12;
+        } else if (targetPeriod === "AM" && baseHour >= 12) {
+          nextHour = baseHour - 12;
+        }
+        const hh = String(nextHour).padStart(2, "0");
+        const mm =
+          selectedMinute !== undefined
+            ? String(selectedMinute).padStart(2, "0")
+            : "00";
+        const next = \`\${hh}:\${mm}\`;
+        setDraftText(next);
+        commitValue(next);
+      },
+      [selectedHour24, selectedMinute, commitValue],
+    );
+
+    const handlePresetClick = useCallback(
+      (preset: string) => {
+        const normalized = normalizeTimeInput(preset, preset);
+        setDraftText(normalized);
+        commitValue(normalized);
+        handlePopoverOpenChange(false);
+      },
+      [commitValue, handlePopoverOpenChange],
+    );
+
+    const handleNow = useCallback(() => {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const next = \`\${hh}:\${mm}\`;
+      setDraftText(next);
+      commitValue(next);
+      handlePopoverOpenChange(false);
+    }, [commitValue, handlePopoverOpenChange]);
+
+    const handleClear = useCallback(() => {
+      setDraftText("");
+      commitValue("");
+      handlePopoverOpenChange(false);
+    }, [commitValue, handlePopoverOpenChange]);
+
+    const handleDone = useCallback(() => {
+      if (hourBuffer) {
+        commitDialHour(hourBuffer);
+      }
+      if (minuteBuffer) {
+        commitDialMinute(minuteBuffer);
+      }
+      handlePopoverOpenChange(false);
+    }, [
+      hourBuffer,
+      minuteBuffer,
+      commitDialHour,
+      commitDialMinute,
+      handlePopoverOpenChange,
+    ]);
+
+    const stepDialField = useCallback(
+      (field: "hour" | "minute", direction: 1 | -1) => {
+        setActiveDialField(field);
+        if (field === "hour") {
+          stepHour(direction);
+        } else {
+          stepMinute(direction);
+        }
+      },
+      [stepHour, stepMinute],
+    );
+
+    const handleDialTouchStart = useCallback(
+      (
+        field: "hour" | "minute",
+        event: TouchEvent<HTMLInputElement>,
+      ) => {
+        event.stopPropagation();
+        const clientY = event.touches[0]?.clientY;
+        if (clientY === undefined) return;
+        dialTouchRef.current = {
+          field,
+          startY: clientY,
+          lastY: clientY,
+          pointerId: null,
+          swiped: false,
+        };
+      },
+      [],
+    );
+
+    const handleDialTouchMove = useCallback(
+      (event: TouchEvent<HTMLInputElement>) => {
+        event.stopPropagation();
+        const state = dialTouchRef.current;
+        const clientY = event.touches[0]?.clientY;
+        if (!state || clientY === undefined) return;
+        const stepPx = 20;
+        const deltaY = clientY - state.lastY;
+        if (!state.swiped && Math.abs(clientY - state.startY) >= 6) {
+          state.swiped = true;
+          suppressDialFocusRef.current = true;
+          event.currentTarget.blur();
+        }
+        if (Math.abs(deltaY) < stepPx) return;
+        const direction: 1 | -1 = deltaY < 0 ? 1 : -1;
+        state.lastY = clientY;
+        state.swiped = true;
+        suppressDialFocusRef.current = true;
+        stepDialField(state.field, direction);
+      },
+      [stepDialField],
+    );
+
+    const handleDialTouchEnd = useCallback(
+      (event: TouchEvent<HTMLInputElement>) => {
+        event.stopPropagation();
+        if (dialTouchRef.current?.swiped) {
+          event.preventDefault();
+          event.currentTarget.blur();
+          window.setTimeout(() => {
+            suppressDialFocusRef.current = false;
+          }, 80);
+        }
+        dialTouchRef.current = null;
+      },
+      [],
+    );
+
+    const handleDialPointerDown = useCallback(
+      (
+        field: "hour" | "minute",
+        event: ReactPointerEvent<HTMLInputElement>,
+      ) => {
+        event.stopPropagation();
+        if (event.pointerType === "touch") return;
+        if (event.button !== 0) return;
+        dialTouchRef.current = {
+          field,
+          startY: event.clientY,
+          lastY: event.clientY,
+          pointerId: event.pointerId ?? 1,
+          swiped: false,
+        };
+      },
+      [],
+    );
+
+    const handleDialPointerMove = useCallback(
+      (event: ReactPointerEvent<HTMLInputElement>) => {
+        if (event.pointerType === "touch") return;
+        const state = dialTouchRef.current;
+        if (state === null) return;
+        const pointerId = event.pointerId ?? 1;
+        if (state.pointerId !== pointerId) return;
+        if (!state.swiped && Math.abs(event.clientY - state.startY) >= 6) {
+          state.swiped = true;
+          suppressDialFocusRef.current = true;
+          event.currentTarget.blur();
+          try {
+            event.currentTarget.setPointerCapture?.(pointerId);
+          } catch {
+            // Ignore synthetic pointer ids in tests
+          }
+        }
+        const stepPx = 20;
+        const deltaY = event.clientY - state.lastY;
+        if (Math.abs(deltaY) < stepPx) return;
+        const direction: 1 | -1 = deltaY < 0 ? 1 : -1;
+        state.lastY = event.clientY;
+        stepDialField(state.field, direction);
+      },
+      [stepDialField],
+    );
+
+    const handleDialPointerEnd = useCallback(
+      (event: ReactPointerEvent<HTMLInputElement>) => {
+        event.stopPropagation();
+        if (event.pointerType === "touch") return;
+        if (dialTouchRef.current?.swiped) {
+          event.preventDefault();
+          event.currentTarget.blur();
+          window.setTimeout(() => {
+            suppressDialFocusRef.current = false;
+          }, 80);
+        }
+        dialTouchRef.current = null;
+      },
+      [],
+    );
+
+    const stepHourRef = useRef(stepHour);
+    const stepMinuteRef = useRef(stepMinute);
+    useEffect(() => {
+      stepHourRef.current = stepHour;
+      stepMinuteRef.current = stepMinute;
+    }, [stepHour, stepMinute]);
+
+    const hourCleanupRef = useRef<(() => void) | null>(null);
+    const minuteCleanupRef = useRef<(() => void) | null>(null);
+
+    const setHourInputNode = useCallback((node: HTMLInputElement | null) => {
+      hourCleanupRef.current?.();
+      hourCleanupRef.current = null;
+      hourInputRef.current = node;
+      if (!node) return;
+
+      const onWheel = (event: WheelEvent) => {
+        if (event.deltaY === 0) return;
+        event.preventDefault();
+        setActiveDialField("hour");
+        stepHourRef.current(event.deltaY < 0 ? 1 : -1);
+      };
+      const onTouchMove = (event: globalThis.TouchEvent) => {
+        if (event.cancelable) event.preventDefault();
+      };
+
+      node.addEventListener("wheel", onWheel, { passive: false });
+      node.addEventListener("touchmove", onTouchMove, { passive: false });
+      hourCleanupRef.current = () => {
+        node.removeEventListener("wheel", onWheel);
+        node.removeEventListener("touchmove", onTouchMove);
+      };
+    }, []);
+
+    const setMinuteInputNode = useCallback((node: HTMLInputElement | null) => {
+      minuteCleanupRef.current?.();
+      minuteCleanupRef.current = null;
+      minuteInputRef.current = node;
+      if (!node) return;
+
+      const onWheel = (event: WheelEvent) => {
+        if (event.deltaY === 0) return;
+        event.preventDefault();
+        setActiveDialField("minute");
+        stepMinuteRef.current(event.deltaY < 0 ? 1 : -1);
+      };
+      const onTouchMove = (event: globalThis.TouchEvent) => {
+        if (event.cancelable) event.preventDefault();
+      };
+
+      node.addEventListener("wheel", onWheel, { passive: false });
+      node.addEventListener("touchmove", onTouchMove, { passive: false });
+      minuteCleanupRef.current = () => {
+        node.removeEventListener("wheel", onWheel);
+        node.removeEventListener("touchmove", onTouchMove);
+      };
+    }, []);
+
+    const inputId =
+      id ?? (label ? label.toLowerCase().replace(/\\s+/g, "-") : undefined);
+    const s = SIZE_CLASSES[size];
+    const displayValue = currentValue
+      ? formatTimeDisplay(currentValue, format)
+      : "";
+    const desktopInputValue = isFocused ? draftText : displayValue;
+    const showInlineClear = Boolean(clearable && currentValue && !disabled);
+
+    return (
+      <div className={cn("flex flex-col gap-1.5", className)}>
+        {label && (
+          <label
+            htmlFor={inputId}
+            className={cn(
+              "font-medium text-slate-700 dark:text-slate-300",
+              s.label,
+              disabled && "opacity-50",
+            )}
+          >
+            {label}
+          </label>
+        )}
+
+        <div
+          ref={anchorRef}
+          className={cn(
+            "relative flex w-full items-center rounded-lg border border-slate-200 bg-white transition-all",
+            "hover:border-slate-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20",
+            "dark:border-[#1f2937] dark:bg-[#0d1117] dark:hover:border-slate-600 dark:focus-within:border-primary",
+            s.container,
+            (open || isFocused) &&
+              !error &&
+              "border-primary ring-2 ring-primary/20 dark:border-primary",
+            error &&
+              "border-red-400 focus-within:border-red-400 focus-within:ring-red-400/20 dark:border-red-500 dark:focus-within:border-red-500",
+            disabled && "cursor-not-allowed opacity-50",
+          )}
+        >
+          {isDesktop ? (
+            <input
+              id={inputId}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              disabled={disabled}
+              value={desktopInputValue}
+              placeholder={placeholder}
+              aria-describedby={ariaDescribedBy}
+              aria-invalid={Boolean(error) || ariaInvalid}
+              onClick={() => {
+                if (!disabled) setOpen(true);
+              }}
+              onFocus={() => {
+                setIsFocused(true);
+                setDraftText(currentValue);
+              }}
+              onChange={(event) => {
+                if (format === "12h" && /[apm]/i.test(event.target.value)) {
+                  setDraftText(event.target.value.slice(0, 8));
+                } else {
+                  setDraftText(sanitizeTimeInput(event.target.value, draftText));
+                }
+              }}
+              onBlur={() => {
+                setIsFocused(false);
+                commitDraft(draftText);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitDraft(draftText);
+                  setOpen(false);
+                } else if (event.key === "Escape") {
+                  setOpen(false);
+                }
+              }}
+              className={cn(
+                "h-full w-full min-w-0 bg-transparent text-slate-900 outline-hidden placeholder:text-slate-400",
+                "dark:text-white dark:placeholder:text-slate-500",
+                "disabled:cursor-not-allowed",
+                s.input,
+                showInlineClear ? "pr-16" : "pr-10",
+              )}
+            />
+          ) : (
+            <button
+              id={inputId}
+              type="button"
+              disabled={disabled}
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              aria-controls={open ? popoverId : undefined}
+              aria-describedby={ariaDescribedBy}
+              onClick={() => {
+                if (!disabled) setOpen((prev) => !prev);
+              }}
+              className={cn(
+                "flex h-full w-full items-center text-left outline-hidden",
+                "disabled:cursor-not-allowed",
+                s.input,
+                showInlineClear ? "pr-16" : "pr-10",
+                displayValue
+                  ? "text-slate-900 dark:text-white"
+                  : "text-slate-400 dark:text-slate-500",
+              )}
+            >
+              <span className="truncate">{displayValue || placeholder}</span>
+            </button>
+          )}
+
+          {showInlineClear && (
+            <button
+              type="button"
+              aria-label="Clear time"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setDraftText("");
+                commitValue("");
+              }}
+              className={cn(
+                "absolute right-8 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 transition-colors",
+                "hover:bg-slate-100 hover:text-slate-600",
+                "dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+              )}
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M12 4L4 12M4 4l8 8"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </button>
+          )}
+
+          {isDesktop ? (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="Toggle time picker"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              aria-controls={open ? popoverId : undefined}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!disabled) setOpen((prev) => !prev);
+              }}
+              className={cn(
+                "absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors",
+                "hover:bg-slate-100 hover:text-slate-600",
+                "dark:hover:bg-[#1f2937] dark:hover:text-slate-200",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                "disabled:cursor-not-allowed",
+              )}
+            >
+              <svg
+                className={s.icon}
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M8 4.75V8L10.25 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          ) : (
+            <span
+              className="pointer-events-none absolute right-3 flex items-center text-slate-400"
+              aria-hidden="true"
+            >
+              <svg className={s.icon} viewBox="0 0 16 16" fill="none">
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M8 4.75V8L10.25 9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          )}
+
+          {/* Hidden input for canonical HH:mm form submission + ref forwarding */}
+          <input
+            ref={ref}
+            type="hidden"
+            name={name}
+            value={currentValue}
+            disabled={disabled}
+            aria-invalid={Boolean(error) || ariaInvalid}
+            {...rest}
+          />
+        </div>
+
+        <AdaptivePopover
+          id={popoverId}
+          triggerRef={anchorRef}
+          open={open}
+          onOpenChange={handlePopoverOpenChange}
+          mobileTitle={mobileTitle ?? label ?? placeholder}
+          widthClassName="w-80"
+          className="p-4"
+        >
+          <div className="space-y-3.5">
+            {/* Header */}
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Enter time
+              </span>
+              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-[#0d1117] dark:text-slate-400">
+                {format}
+              </span>
+            </div>
+
+            {/* Digital Dial Row */}
+            <div className="flex items-center justify-center gap-2.5">
+              {/* Hour Dial */}
+              <div className="group flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Increment hour"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setActiveDialField("hour");
+                    stepHour(1);
+                  }}
+                  className={cn(
+                    "inline-flex h-6 w-12 items-center justify-center rounded-md transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    activeDialField === "hour"
+                      ? "text-slate-600 hover:bg-primary/10 hover:text-primary dark:text-slate-300 dark:hover:bg-primary/20"
+                      : "text-slate-300 group-hover:text-slate-500 hover:bg-slate-100 hover:text-primary dark:text-slate-600 dark:group-hover:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-primary",
+                  )}
+                >
+                  <svg
+                    className="h-2.5 w-3"
+                    viewBox="0 0 12 8"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 1L11 7H1L6 1Z" />
+                  </svg>
+                </button>
+
+                <input
+                  ref={setHourInputNode}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label="Hour"
+                  placeholder={format === "12h" ? "12" : "00"}
+                  value={dialHourDisplay}
+                  onFocus={(event) => {
+                    if (suppressDialFocusRef.current) {
+                      event.currentTarget.blur();
+                      return;
+                    }
+                    setActiveDialField("hour");
+                    setHourBuffer(null);
+                    event.currentTarget.select();
+                  }}
+                  onTouchStart={(event) => handleDialTouchStart("hour", event)}
+                  onTouchMove={handleDialTouchMove}
+                  onTouchEnd={handleDialTouchEnd}
+                  onTouchCancel={handleDialTouchEnd}
+                  onPointerDown={(event) => handleDialPointerDown("hour", event)}
+                  onPointerMove={handleDialPointerMove}
+                  onPointerUp={handleDialPointerEnd}
+                  onPointerCancel={handleDialPointerEnd}
+                  onChange={(event) =>
+                    handleHourInputChange(event.target.value)
+                  }
+                  onBlur={() => {
+                    if (hourBuffer) {
+                      commitDialHour(hourBuffer);
+                    }
+                    setHourBuffer(null);
+                    setActiveDialField((prev) =>
+                      prev === "hour" ? null : prev,
+                    );
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      stepHour(1);
+                    } else if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      stepHour(-1);
+                    } else if (event.key === "ArrowRight" || event.key === ":") {
+                      event.preventDefault();
+                      if (hourBuffer) {
+                        commitDialHour(hourBuffer);
+                        setHourBuffer(null);
+                      }
+                      minuteInputRef.current?.focus();
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleDone();
+                    } else if (event.key === "Escape") {
+                      handlePopoverOpenChange(false);
+                    }
+                  }}
+                  className={cn(
+                    "h-16 w-[76px] touch-none select-none rounded-xl border-2 text-center text-3xl font-semibold tabular-nums outline-hidden transition-all",
+                    "placeholder:text-slate-400 dark:placeholder:text-slate-600",
+                    activeDialField === "hour"
+                      ? "border-primary bg-primary/5 text-primary dark:bg-primary/10"
+                      : "border-transparent bg-slate-100 text-slate-900 hover:bg-slate-200/70 dark:bg-[#0d1117] dark:text-white dark:hover:bg-[#1f2937]/70",
+                  )}
+                />
+
+                <button
+                  type="button"
+                  aria-label="Decrement hour"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setActiveDialField("hour");
+                    stepHour(-1);
+                  }}
+                  className={cn(
+                    "inline-flex h-6 w-12 items-center justify-center rounded-md transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    activeDialField === "hour"
+                      ? "text-slate-600 hover:bg-primary/10 hover:text-primary dark:text-slate-300 dark:hover:bg-primary/20"
+                      : "text-slate-300 group-hover:text-slate-500 hover:bg-slate-100 hover:text-primary dark:text-slate-600 dark:group-hover:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-primary",
+                  )}
+                >
+                  <svg
+                    className="h-2.5 w-3"
+                    viewBox="0 0 12 8"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 7L1 1H11L6 7Z" />
+                  </svg>
+                </button>
+              </div>
+
+              <span
+                aria-hidden="true"
+                className="select-none pb-0.5 text-2xl font-bold text-slate-400 dark:text-slate-500"
+              >
+                :
+              </span>
+
+              {/* Minute Dial */}
+              <div className="group flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Increment minute"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setActiveDialField("minute");
+                    stepMinute(1);
+                  }}
+                  className={cn(
+                    "inline-flex h-6 w-12 items-center justify-center rounded-md transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    activeDialField === "minute"
+                      ? "text-slate-600 hover:bg-primary/10 hover:text-primary dark:text-slate-300 dark:hover:bg-primary/20"
+                      : "text-slate-300 group-hover:text-slate-500 hover:bg-slate-100 hover:text-primary dark:text-slate-600 dark:group-hover:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-primary",
+                  )}
+                >
+                  <svg
+                    className="h-2.5 w-3"
+                    viewBox="0 0 12 8"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 1L11 7H1L6 1Z" />
+                  </svg>
+                </button>
+
+                <input
+                  ref={setMinuteInputNode}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label="Minute"
+                  placeholder="00"
+                  value={dialMinuteDisplay}
+                  onFocus={(event) => {
+                    if (suppressDialFocusRef.current) {
+                      event.currentTarget.blur();
+                      return;
+                    }
+                    setActiveDialField("minute");
+                    setMinuteBuffer(null);
+                    event.currentTarget.select();
+                  }}
+                  onTouchStart={(event) => handleDialTouchStart("minute", event)}
+                  onTouchMove={handleDialTouchMove}
+                  onTouchEnd={handleDialTouchEnd}
+                  onTouchCancel={handleDialTouchEnd}
+                  onPointerDown={(event) => handleDialPointerDown("minute", event)}
+                  onPointerMove={handleDialPointerMove}
+                  onPointerUp={handleDialPointerEnd}
+                  onPointerCancel={handleDialPointerEnd}
+                  onChange={(event) =>
+                    handleMinuteInputChange(event.target.value)
+                  }
+                  onBlur={() => {
+                    if (minuteBuffer) {
+                      commitDialMinute(minuteBuffer);
+                    }
+                    setMinuteBuffer(null);
+                    setActiveDialField((prev) =>
+                      prev === "minute" ? null : prev,
+                    );
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      stepMinute(1);
+                    } else if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      stepMinute(-1);
+                    } else if (event.key === "ArrowLeft") {
+                      event.preventDefault();
+                      if (minuteBuffer) {
+                        commitDialMinute(minuteBuffer);
+                        setMinuteBuffer(null);
+                      }
+                      hourInputRef.current?.focus();
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      handleDone();
+                    } else if (event.key === "Escape") {
+                      handlePopoverOpenChange(false);
+                    }
+                  }}
+                  className={cn(
+                    "h-16 w-[76px] touch-none select-none rounded-xl border-2 text-center text-3xl font-semibold tabular-nums outline-hidden transition-all",
+                    "placeholder:text-slate-400 dark:placeholder:text-slate-600",
+                    activeDialField === "minute"
+                      ? "border-primary bg-primary/5 text-primary dark:bg-primary/10"
+                      : "border-transparent bg-slate-100 text-slate-900 hover:bg-slate-200/70 dark:bg-[#0d1117] dark:text-white dark:hover:bg-[#1f2937]/70",
+                  )}
+                />
+
+                <button
+                  type="button"
+                  aria-label="Decrement minute"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setActiveDialField("minute");
+                    stepMinute(-1);
+                  }}
+                  className={cn(
+                    "inline-flex h-6 w-12 items-center justify-center rounded-md transition-colors",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    activeDialField === "minute"
+                      ? "text-slate-600 hover:bg-primary/10 hover:text-primary dark:text-slate-300 dark:hover:bg-primary/20"
+                      : "text-slate-300 group-hover:text-slate-500 hover:bg-slate-100 hover:text-primary dark:text-slate-600 dark:group-hover:text-slate-400 dark:hover:bg-[#1f2937] dark:hover:text-primary",
+                  )}
+                >
+                  <svg
+                    className="h-2.5 w-3"
+                    viewBox="0 0 12 8"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 7L1 1H11L6 7Z" />
+                  </svg>
+                </button>
+              </div>
+
+              {/* Stacked AM/PM Toggle (12h only) */}
+              {format === "12h" && (
+                <div
+                  role="group"
+                  aria-label="Period"
+                  className="flex h-16 w-12 flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-[#1f2937]"
+                >
+                  {(["AM", "PM"] as const).map((period, index) => {
+                    const isActivePeriod = activePeriod === period;
+                    return (
+                      <button
+                        key={period}
+                        type="button"
+                        aria-pressed={isActivePeriod}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => handlePeriodSelect(period)}
+                        className={cn(
+                          "flex-1 text-xs transition-colors",
+                          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
+                          index === 0 &&
+                            "border-b border-slate-200 dark:border-[#1f2937]",
+                          isActivePeriod
+                            ? "bg-primary/10 font-semibold text-primary dark:bg-primary/20"
+                            : "bg-white font-medium text-slate-500 hover:bg-slate-50 dark:bg-[#0d1117] dark:text-slate-400 dark:hover:bg-[#161b22]",
+                        )}
+                      >
+                        {period}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Compact Quick Presets */}
+            {presets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3 dark:border-[#1f2937]">
+                {presets.map((preset) => {
+                  const normalizedPreset = normalizeTimeInput(preset, preset);
+                  const isActive =
+                    Boolean(currentValue) && currentValue === normalizedPreset;
+
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => handlePresetClick(preset)}
+                      className={cn(
+                        "rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                        "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                        isActive
+                          ? "bg-primary text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#0d1117] dark:text-slate-300 dark:hover:bg-[#1f2937]",
+                      )}
+                    >
+                      {formatTimeDisplay(normalizedPreset, format)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Footer Actions */}
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-[#1f2937]">
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={handleNow}
+                className={cn(
+                  "inline-flex items-center justify-center rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-primary transition-colors",
+                  "hover:bg-primary/10 dark:bg-[#1f2937] dark:hover:bg-primary/20",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                )}
+              >
+                Now
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                {clearable && currentValue && (
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={handleClear}
+                    className={cn(
+                      "inline-flex items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-primary transition-colors",
+                      "hover:bg-primary/10 dark:hover:bg-primary/20",
+                      "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                    )}
+                  >
+                    Clear
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={handleDone}
+                  className={cn(
+                    "inline-flex items-center justify-center rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white transition-colors",
+                    "hover:bg-primary/90",
+                    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40",
+                  )}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </AdaptivePopover>
+
+        {description && !error && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {description}
+          </p>
+        )}
+        {error && (
+          <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
+        )}
+      </div>
+    );
+  },
+);`,
+  "Timeline": `"use client";
+
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type TimelineSize = "sm" | "md" | "lg";
+export type TimelineTrackColor = "primary" | "success" | "warning" | "info" | "neutral";
+
+export interface TimelineClip {
+  id: string;
+  start: number;
+  end: number;
+  label: string;
+}
+
+export interface TimelineTrack {
+  id: string;
+  label: string;
+  color?: TimelineTrackColor;
+  clips: TimelineClip[];
+}
+
+export interface TimelineProps {
+  duration: number;
+  currentTime?: number;
+  defaultCurrentTime?: number;
+  onSeek?: (time: number) => void;
+  tracks?: TimelineTrack[];
+  zoom?: number;
+  onClipClick?: (clip: TimelineClip, trackId: string) => void;
+  selectedClipId?: string;
+  size?: TimelineSize;
+  showRuler?: boolean;
+  formatTime?: (seconds: number) => string;
+  className?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const TRACK_ROW_HEIGHT: Record<TimelineSize, string> = {
+  sm: "h-8",
+  md: "h-10",
+  lg: "h-12",
+};
+
+const TRACK_COLOR_CLASSES: Record<TimelineTrackColor, string> = {
+  primary:
+    "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25 dark:border-primary/50 dark:bg-primary/20 dark:text-primary",
+  success:
+    "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300",
+  warning:
+    "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-300",
+  info:
+    "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-950/50 dark:text-sky-300",
+  neutral:
+    "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-300",
+};
+
+function defaultFormatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const safe = Math.floor(seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return \`\${String(mins).padStart(2, "0")}:\${String(secs).padStart(2, "0")}\`;
+}
+
+function getTickInterval(duration: number, zoom: number): number {
+  const effective = duration / Math.max(1, zoom);
+  if (effective <= 10) return 1;
+  if (effective <= 30) return 5;
+  if (effective <= 120) return 10;
+  if (effective <= 300) return 30;
+  return 60;
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function Timeline({
+  duration,
+  currentTime,
+  defaultCurrentTime = 0,
+  onSeek,
+  tracks = [],
+  zoom = 1,
+  onClipClick,
+  selectedClipId,
+  size = "md",
+  showRuler = true,
+  formatTime = defaultFormatTime,
+  className,
+}: TimelineProps) {
+  const safeDuration = duration > 0 ? duration : 1;
+  const isControlled = currentTime !== undefined;
+  const [internalTime, setInternalTime] = useState(() =>
+    Math.min(safeDuration, Math.max(0, defaultCurrentTime)),
+  );
+  const [isScrubbing, setIsScrubbing] = useState(false);
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const pointerHandledRef = useRef(false);
+
+  const activeTime = Math.min(
+    safeDuration,
+    Math.max(0, isControlled ? currentTime : internalTime),
+  );
+  const playheadPercent = (activeTime / safeDuration) * 100;
+  const safeZoom = Math.max(1, zoom);
+
+  const ticks = useMemo(() => {
+    const step = getTickInterval(safeDuration, safeZoom);
+    const list: number[] = [];
+    for (let t = 0; t <= safeDuration; t += step) {
+      list.push(Number(t.toFixed(2)));
+    }
+    const last = list[list.length - 1];
+    if (last !== undefined && safeDuration - last > step * 0.35) {
+      list.push(safeDuration);
+    }
+    return list;
+  }, [safeDuration, safeZoom]);
+
+  const seekToTime = useCallback(
+    (nextTime: number) => {
+      const clamped = Math.min(safeDuration, Math.max(0, Number(nextTime.toFixed(2))));
+      if (!isControlled) {
+        setInternalTime(clamped);
+      }
+      onSeek?.(clamped);
+    },
+    [isControlled, onSeek, safeDuration],
+  );
+
+  const computeTimeFromClientX = useCallback(
+    (clientX: number) => {
+      const el = canvasRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      return ratio * safeDuration;
+    },
+    [safeDuration],
+  );
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (typeof event.button === "number" && event.button !== 0) return;
+    pointerHandledRef.current = true;
+    setIsScrubbing(true);
+    if (typeof event.currentTarget.setPointerCapture === "function") {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore in synthetic test environments
+      }
+    }
+    const nextTime = computeTimeFromClientX(event.clientX);
+    if (nextTime !== null) {
+      seekToTime(nextTime);
+    }
+  };
+
+  const handleCanvasClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (pointerHandledRef.current) {
+      pointerHandledRef.current = false;
+      return;
+    }
+    const nextTime = computeTimeFromClientX(event.clientX);
+    if (nextTime !== null) {
+      seekToTime(nextTime);
+    }
+  };
+
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbing) return;
+    const nextTime = computeTimeFromClientX(event.clientX);
+    if (nextTime !== null) {
+      seekToTime(nextTime);
+    }
+  };
+
+  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbing) return;
+    setIsScrubbing(false);
+    if (typeof event.currentTarget.releasePointerCapture === "function") {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore in synthetic test environments
+      }
+    }
+  };
+
+  const handlePlayheadKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 5 : 1;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      seekToTime(activeTime - step);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      seekToTime(activeTime + step);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      seekToTime(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      seekToTime(safeDuration);
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-[#1f2937] dark:bg-[#161b22]",
+        className,
+      )}
+    >
+      {/* Top Status Strip */}
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3.5 py-2 dark:border-[#1f2937] dark:bg-[#0d1117]">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-2 w-2 rounded-full bg-primary" aria-hidden="true" />
+          <span className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+            {formatTime(activeTime)}
+          </span>
+          <span className="font-mono text-xs text-slate-400 dark:text-slate-500">
+            / {formatTime(safeDuration)}
+          </span>
+        </div>
+        <span className="font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          {tracks.length} {tracks.length === 1 ? "track" : "tracks"} · {Math.round(safeZoom * 100)}%
+        </span>
+      </div>
+
+      {/* Main Split: Track Labels + Zoomable Canvas */}
+      <div className="flex w-full">
+        {/* Sticky Track Labels Column */}
+        {tracks.length > 0 && (
+          <div className="w-28 shrink-0 border-r border-slate-200 bg-slate-50/70 sm:w-36 dark:border-[#1f2937] dark:bg-[#0d1117]/80">
+            {showRuler && (
+              <div className="flex h-7 items-center border-b border-slate-200 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:border-[#1f2937] dark:text-slate-500">
+                Tracks
+              </div>
+            )}
+            <div className="divide-y divide-slate-100 dark:divide-[#1f2937]">
+              {tracks.map((track) => (
+                <div
+                  key={track.id}
+                  className={cn(
+                    "flex items-center px-3 text-xs font-medium text-slate-700 dark:text-slate-300",
+                    TRACK_ROW_HEIGHT[size],
+                  )}
+                >
+                  <span className="truncate">{track.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Scrollable Scrubbing Area */}
+        <div className="min-w-0 flex-1 overflow-x-auto">
+          <div
+            ref={canvasRef}
+            data-testid="timeline-canvas"
+            role="slider"
+            tabIndex={0}
+            aria-label="Timeline playhead"
+            aria-valuemin={0}
+            aria-valuemax={safeDuration}
+            aria-valuenow={activeTime}
+            aria-valuetext={formatTime(activeTime)}
+            onKeyDown={handlePlayheadKeyDown}
+            onClick={handleCanvasClick}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            style={{ width: \`\${safeZoom * 100}%\` }}
+            className="relative min-w-full cursor-pointer select-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50"
+          >
+            {/* Time Ruler */}
+            {showRuler && (
+              <div
+                data-testid="timeline-ruler"
+                className="relative h-7 border-b border-slate-200 bg-slate-50/50 dark:border-[#1f2937] dark:bg-[#0d1117]/40"
+              >
+                {ticks.map((tick) => {
+                  const leftPercent = (tick / safeDuration) * 100;
+                  const isEdgeEnd = leftPercent >= 98;
+                  return (
+                    <div
+                      key={tick}
+                      style={{ left: \`\${leftPercent}%\` }}
+                      className={cn(
+                        "pointer-events-none absolute top-0 flex h-full flex-col justify-between",
+                        isEdgeEnd ? "-translate-x-full items-end" : "items-start",
+                      )}
+                    >
+                      <span className="px-1 pt-0.5 font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                        {formatTime(tick)}
+                      </span>
+                      <span className="h-1.5 w-px bg-slate-300 dark:bg-slate-600" />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Tracks & Clips */}
+            {tracks.length > 0 ? (
+              <div className="divide-y divide-slate-100 bg-white dark:divide-[#1f2937] dark:bg-[#161b22]">
+                {tracks.map((track) => {
+                  const colorKey = track.color ?? "primary";
+                  return (
+                    <div
+                      key={track.id}
+                      className={cn("relative w-full", TRACK_ROW_HEIGHT[size])}
+                    >
+                      {track.clips.map((clip) => {
+                        const start = Math.max(0, Math.min(safeDuration, clip.start));
+                        const end = Math.max(start, Math.min(safeDuration, clip.end));
+                        const leftPercent = (start / safeDuration) * 100;
+                        const widthPercent = Math.max(1, ((end - start) / safeDuration) * 100);
+                        const isSelected = selectedClipId === clip.id;
+
+                        return (
+                          <button
+                            key={clip.id}
+                            type="button"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onClipClick?.(clip, track.id);
+                            }}
+                            style={{
+                              left: \`\${leftPercent}%\`,
+                              width: \`\${widthPercent}%\`,
+                            }}
+                            title={\`\${clip.label} (\${formatTime(start)} - \${formatTime(end)})\`}
+                            className={cn(
+                              "absolute inset-y-1 flex items-center overflow-hidden rounded-md border px-2 text-left text-[11px] font-semibold transition-all",
+                              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/60",
+                              TRACK_COLOR_CLASSES[colorKey],
+                              isSelected &&
+                                "z-10 ring-2 ring-primary ring-offset-1 dark:ring-offset-[#161b22]",
+                            )}
+                          >
+                            <span className="truncate">{clip.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex h-10 items-center justify-center bg-white text-xs text-slate-400 dark:bg-[#161b22] dark:text-slate-500">
+                Click or drag to scrub timeline
+              </div>
+            )}
+
+            {/* Playhead Cursor */}
+            <div
+              data-testid="timeline-playhead"
+              style={{ left: \`\${playheadPercent}%\` }}
+              className="pointer-events-none absolute bottom-0 top-0 z-20 -translate-x-1/2"
+            >
+              <div className="mx-auto h-2.5 w-2.5 rounded-b-sm bg-primary shadow-xs" />
+              <div className="mx-auto h-full w-0.5 bg-primary shadow-[0_0_8px_rgba(99,102,241,0.45)]" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}`,
   "Toast": `"use client";
 
 import { createContext, useContext, useEffect, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
@@ -9493,6 +19203,739 @@ export const Typography = forwardRef<HTMLElement, TypographyProps>(
     );
   }
 );`,
+  "VideoPlayer": `"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type VideoPlayerAspectRatio = "16/9" | "9/16" | "1/1" | "4/5" | "auto";
+export type VideoPlayerSize = "sm" | "md" | "lg";
+
+export interface VideoPlayerProps {
+  src: string;
+  poster?: string;
+  title?: string;
+  badge?: ReactNode;
+  aspectRatio?: VideoPlayerAspectRatio;
+  size?: VideoPlayerSize;
+  autoPlay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+  controls?: boolean;
+  allowFullscreen?: boolean;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onEnded?: () => void;
+  onTimeUpdate?: (time: number, duration: number) => void;
+  className?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const ASPECT_RATIO_CLASSES: Record<VideoPlayerAspectRatio, string> = {
+  "16/9": "aspect-video",
+  "9/16": "aspect-[9/16]",
+  "1/1": "aspect-square",
+  "4/5": "aspect-[4/5]",
+  auto: "aspect-auto",
+};
+
+const SIZE_CLASSES: Record<VideoPlayerSize, string> = {
+  sm: "max-w-sm",
+  md: "max-w-xl",
+  lg: "max-w-3xl",
+};
+
+const CONTROL_BUTTON_CLASS =
+  "inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-200 transition-colors " +
+  "hover:bg-white/15 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/60 " +
+  "disabled:cursor-not-allowed disabled:opacity-40";
+
+function formatMediaTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const safe = Math.floor(seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return \`\${String(mins).padStart(2, "0")}:\${String(secs).padStart(2, "0")}\`;
+}
+
+function safePlay(video: HTMLVideoElement | null): void {
+  if (!video) return;
+  void Promise.resolve(video.play()).catch(() => {});
+}
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function VideoPlayer({
+  src,
+  poster,
+  title,
+  badge,
+  aspectRatio = "16/9",
+  size = "md",
+  autoPlay = false,
+  loop = false,
+  muted = false,
+  controls = true,
+  allowFullscreen = true,
+  onPlay,
+  onPause,
+  onEnded,
+  onTimeUpdate,
+  className,
+}: VideoPlayerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [isPlaying, setIsPlaying] = useState(autoPlay);
+  const [isMuted, setIsMuted] = useState(muted);
+  const [volume, setVolume] = useState(muted ? 0 : 1);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Sync muted prop changes
+  useEffect(() => {
+    setIsMuted(muted);
+    if (videoRef.current) {
+      videoRef.current.muted = muted;
+    }
+  }, [muted]);
+
+  // Reset playback counters when source changes
+  useEffect(() => {
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(autoPlay);
+    if (autoPlay) {
+      safePlay(videoRef.current);
+    }
+  }, [src, autoPlay]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (video.paused) {
+      safePlay(video);
+      setIsPlaying(true);
+      onPlay?.();
+    } else {
+      video.pause();
+      setIsPlaying(false);
+      onPause?.();
+    }
+  }, [onPlay, onPause]);
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current;
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+
+    if (video) {
+      video.muted = nextMuted;
+      if (!nextMuted && video.volume === 0) {
+        video.volume = 0.8;
+        setVolume(0.8);
+      }
+    } else if (!nextMuted && volume === 0) {
+      setVolume(0.8);
+    }
+  }, [isMuted, volume]);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = containerRef.current;
+    if (!el || !allowFullscreen) return;
+
+    if (document.fullscreenElement !== el) {
+      if (typeof el.requestFullscreen === "function") {
+        void Promise.resolve(el.requestFullscreen()).catch(() => {});
+      }
+    } else if (typeof document.exitFullscreen === "function") {
+      void Promise.resolve(document.exitFullscreen()).catch(() => {});
+    }
+  }, [allowFullscreen]);
+
+  const handleSeek = (event: ChangeEvent<HTMLInputElement>) => {
+    const nextTime = Number.parseFloat(event.target.value);
+    if (!Number.isFinite(nextTime)) return;
+    setCurrentTime(nextTime);
+    if (videoRef.current) {
+      videoRef.current.currentTime = nextTime;
+    }
+    onTimeUpdate?.(nextTime, duration);
+  };
+
+  const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const nextVol = Number.parseFloat(event.target.value);
+    if (!Number.isFinite(nextVol)) return;
+    setVolume(nextVol);
+    const nextMuted = nextVol === 0;
+    setIsMuted(nextMuted);
+    if (videoRef.current) {
+      videoRef.current.volume = nextVol;
+      videoRef.current.muted = nextMuted;
+    }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.tagName === "INPUT") return;
+
+    if (event.key === " " || event.key === "k" || event.key === "K") {
+      event.preventDefault();
+      togglePlay();
+    } else if (event.key === "m" || event.key === "M") {
+      event.preventDefault();
+      toggleMute();
+    } else if ((event.key === "f" || event.key === "F") && allowFullscreen) {
+      event.preventDefault();
+      toggleFullscreen();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const delta = event.key === "ArrowLeft" ? -5 : 5;
+      const maxTime = duration > 0 ? duration : currentTime + 5;
+      const nextTime = Math.min(maxTime, Math.max(0, currentTime + delta));
+      setCurrentTime(nextTime);
+      if (videoRef.current) {
+        videoRef.current.currentTime = nextTime;
+      }
+      onTimeUpdate?.(nextTime, duration);
+    }
+  };
+
+  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={0}
+      role="region"
+      aria-label={title ? \`Video player: \${title}\` : "Video player"}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        "group relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 text-white shadow-sm",
+        "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/50",
+        "dark:border-[#1f2937] dark:bg-[#0d1117]",
+        ASPECT_RATIO_CLASSES[aspectRatio],
+        aspectRatio === "9/16" ? "max-w-xs" : SIZE_CLASSES[size],
+        className,
+      )}
+    >
+      {/* Video Element */}
+      <video
+        ref={videoRef}
+        src={src}
+        poster={poster}
+        autoPlay={autoPlay}
+        loop={loop}
+        muted={isMuted}
+        playsInline
+        onClick={togglePlay}
+        onLoadedMetadata={(event) => {
+          const el = event.currentTarget;
+          const nextDuration = Number.isFinite(el.duration) ? el.duration : 0;
+          setDuration(nextDuration);
+        }}
+        onTimeUpdate={(event) => {
+          const el = event.currentTarget;
+          const nextTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+          const nextDuration = Number.isFinite(el.duration) ? el.duration : duration;
+          setCurrentTime(nextTime);
+          if (nextDuration > 0 && nextDuration !== duration) {
+            setDuration(nextDuration);
+          }
+          onTimeUpdate?.(nextTime, nextDuration);
+        }}
+        onPlay={() => {
+          setIsPlaying(true);
+        }}
+        onPause={() => {
+          setIsPlaying(false);
+        }}
+        onEnded={() => {
+          setIsPlaying(false);
+          onEnded?.();
+        }}
+        className="h-full w-full cursor-pointer object-contain bg-slate-950 dark:bg-[#0d1117]"
+      />
+
+      {/* Optional Top Title & Badge Overlay */}
+      {(title || badge) && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-3 bg-gradient-to-b from-slate-950/80 via-slate-950/40 to-transparent px-4 py-3">
+          <div className="min-w-0">
+            {title && (
+              <p className="truncate text-sm font-semibold text-white drop-shadow-xs">{title}</p>
+            )}
+          </div>
+          {badge && <div className="pointer-events-auto shrink-0">{badge}</div>}
+        </div>
+      )}
+
+      {/* Center Play Overlay when Paused / Unstarted */}
+      {!isPlaying && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/25 transition-opacity">
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label="Play video"
+            className={cn(
+              "pointer-events-auto inline-flex items-center justify-center rounded-full",
+              "border border-white/25 bg-primary/95 text-white shadow-lg shadow-primary/30 backdrop-blur-md",
+              "transition-transform duration-150 hover:scale-105 hover:bg-primary",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60",
+              size === "sm" ? "h-11 w-11" : size === "lg" ? "h-16 w-16" : "h-14 w-14",
+            )}
+          >
+            <svg
+              className={cn(
+                "translate-x-0.5",
+                size === "sm" ? "h-5 w-5" : size === "lg" ? "h-7 w-7" : "h-6 w-6",
+              )}
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.86-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14Z" />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      {/* Custom Bottom Control Bar */}
+      {controls && (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          className={cn(
+            "absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2",
+            "bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent px-3.5 pb-3 pt-6",
+          )}
+        >
+          {/* Scrubber Bar */}
+          <div className="relative flex items-center">
+            <div className="pointer-events-none absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-75"
+                style={{ width: \`\${progressPercent}%\` }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={duration > 0 ? duration : 100}
+              step={0.1}
+              value={duration > 0 ? Math.min(duration, currentTime) : 0}
+              onChange={handleSeek}
+              aria-label="Seek video"
+              className="relative z-10 h-3 w-full cursor-pointer appearance-none bg-transparent accent-primary"
+            />
+          </div>
+
+          {/* Controls Row */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? "Pause video" : "Play video"}
+                className={CONTROL_BUTTON_CLASS}
+              >
+                {isPlaying ? (
+                  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <rect x="4.5" y="3.5" width="3.5" height="13" rx="1" />
+                    <rect x="12" y="3.5" width="3.5" height="13" rx="1" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                    <path d="M6 4.25v11.5a.75.75 0 0 0 1.15.63l9-5.75a.75.75 0 0 0 0-1.26l-9-5.75A.75.75 0 0 0 6 4.25Z" />
+                  </svg>
+                )}
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={isMuted || volume === 0 ? "Unmute video" : "Mute video"}
+                  className={CONTROL_BUTTON_CLASS}
+                >
+                  {isMuted || volume === 0 ? (
+                    <svg className="h-4 w-4 text-rose-400" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path
+                        d="M3.5 7.5H6.5L11 3.75v12.5L6.5 12.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="m14 7.5 3.5 5m0-5-3.5 5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  ) : (
+                    <svg className="h-4 w-4 text-primary" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path
+                        d="M3.5 7.5H6.5L11 3.75v12.5L6.5 12.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M14 7a4.5 4.5 0 0 1 0 6m2.25-8.25a7.5 7.5 0 0 1 0 10.5"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  )}
+                </button>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={isMuted ? 0 : volume}
+                  onChange={handleVolumeChange}
+                  aria-label="Volume"
+                  className="hidden h-1 w-14 cursor-pointer appearance-none rounded-full bg-white/25 accent-primary sm:block"
+                />
+              </div>
+
+              <span className="ml-1 font-mono text-[11px] font-medium tabular-nums text-slate-200">
+                {formatMediaTime(currentTime)} / {formatMediaTime(duration)}
+              </span>
+            </div>
+
+            {allowFullscreen && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                className={CONTROL_BUTTON_CLASS}
+              >
+                {isFullscreen ? (
+                  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path
+                      d="M7.5 3.5v4h-4M12.5 3.5v4h4M7.5 16.5v-4h-4M12.5 16.5v-4h4"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path
+                      d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}`,
+  "ViewportGuide": `"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type ViewportAspectRatio = "9/16" | "16/9" | "4/5" | "1/1";
+export type ViewportGridColor = "light" | "dark" | "primary";
+export type ViewportGuideSize = "sm" | "md" | "lg";
+
+export interface ViewportGuideProps {
+  aspectRatio?: ViewportAspectRatio;
+  showGrid?: boolean;
+  showSafeZones?: boolean;
+  safeZoneLabels?: boolean;
+  zoom?: number;
+  gridColor?: ViewportGridColor;
+  size?: ViewportGuideSize;
+  children?: ReactNode;
+  toolbar?: boolean;
+  onShowGridChange?: (show: boolean) => void;
+  onShowSafeZonesChange?: (show: boolean) => void;
+  className?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const ASPECT_CLASSES: Record<ViewportAspectRatio, string> = {
+  "9/16": "aspect-[9/16]",
+  "16/9": "aspect-video",
+  "4/5": "aspect-[4/5]",
+  "1/1": "aspect-square",
+};
+
+const SIZE_CLASSES: Record<ViewportGuideSize, string> = {
+  sm: "max-w-[240px]",
+  md: "max-w-[340px]",
+  lg: "max-w-[480px]",
+};
+
+const LANDSCAPE_SIZE_CLASSES: Record<ViewportGuideSize, string> = {
+  sm: "max-w-sm",
+  md: "max-w-lg",
+  lg: "max-w-2xl",
+};
+
+const GRID_LINE_CLASSES: Record<ViewportGridColor, string> = {
+  light: "border-white/50",
+  dark: "border-slate-900/50",
+  primary: "border-primary/60",
+};
+
+const CROSSHAIR_CLASSES: Record<ViewportGridColor, string> = {
+  light: "bg-white/75 border-white/80",
+  dark: "bg-slate-900/75 border-slate-900/80",
+  primary: "bg-primary/80 border-primary",
+};
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function ViewportGuide({
+  aspectRatio = "9/16",
+  showGrid = true,
+  showSafeZones = false,
+  safeZoneLabels = true,
+  zoom = 1,
+  gridColor = "primary",
+  size = "md",
+  children,
+  toolbar = false,
+  onShowGridChange,
+  onShowSafeZonesChange,
+  className,
+}: ViewportGuideProps) {
+  const [gridVisible, setGridVisible] = useState(showGrid);
+  const [safeZonesVisible, setSafeZonesVisible] = useState(showSafeZones);
+
+  useEffect(() => {
+    setGridVisible(showGrid);
+  }, [showGrid]);
+
+  useEffect(() => {
+    setSafeZonesVisible(showSafeZones);
+  }, [showSafeZones]);
+
+  const toggleGrid = () => {
+    const next = !gridVisible;
+    setGridVisible(next);
+    onShowGridChange?.(next);
+  };
+
+  const toggleSafeZones = () => {
+    const next = !safeZonesVisible;
+    setSafeZonesVisible(next);
+    onShowSafeZonesChange?.(next);
+  };
+
+  const widthClass =
+    aspectRatio === "16/9" ? LANDSCAPE_SIZE_CLASSES[size] : SIZE_CLASSES[size];
+  const lineClass = GRID_LINE_CLASSES[gridColor];
+  const crosshairClass = CROSSHAIR_CLASSES[gridColor];
+  const isVerticalSocial = aspectRatio === "9/16" || aspectRatio === "4/5";
+
+  return (
+    <div
+      className={cn(
+        "relative w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 shadow-sm",
+        "dark:border-[#1f2937] dark:bg-[#0d1117]",
+        ASPECT_CLASSES[aspectRatio],
+        widthClass,
+        className,
+      )}
+    >
+      {/* Zoomable Stage Content */}
+      <div
+        data-testid="viewport-stage"
+        style={zoom !== 1 ? { transform: \`scale(\${zoom})\` } : undefined}
+        className="relative h-full w-full transition-transform duration-200 ease-out"
+      >
+        {children ?? (
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 to-slate-950 text-xs font-mono text-slate-400">
+            {aspectRatio} Canvas
+          </div>
+        )}
+      </div>
+
+      {/* Rule of Thirds & Center Crosshair Overlay */}
+      {gridVisible && (
+        <div
+          data-testid="viewport-grid-overlay"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 select-none"
+        >
+          <div
+            className={cn(
+              "absolute bottom-0 top-0 left-[33.33%] w-px border-r border-dashed",
+              lineClass,
+            )}
+          />
+          <div
+            className={cn(
+              "absolute bottom-0 top-0 left-[66.66%] w-px border-r border-dashed",
+              lineClass,
+            )}
+          />
+          <div
+            className={cn(
+              "absolute left-0 right-0 top-[33.33%] h-px border-b border-dashed",
+              lineClass,
+            )}
+          />
+          <div
+            className={cn(
+              "absolute left-0 right-0 top-[66.66%] h-px border-b border-dashed",
+              lineClass,
+            )}
+          />
+
+          {/* Center Crosshair */}
+          <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+            <div className={cn("h-px w-5", crosshairClass)} />
+            <div className={cn("absolute h-5 w-px", crosshairClass)} />
+            <div className={cn("absolute h-2 w-2 rounded-full border bg-transparent", crosshairClass)} />
+          </div>
+        </div>
+      )}
+
+      {/* Safe Zone Overlay */}
+      {safeZonesVisible && (
+        <div
+          data-testid="viewport-safe-zones"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 select-none"
+        >
+          {isVerticalSocial ? (
+            <>
+              {/* Top Header Safe Margin */}
+              <div className="absolute inset-x-0 top-0 flex h-[11.5%] items-start justify-between border-b border-dashed border-rose-400/70 bg-rose-500/15 p-2">
+                {safeZoneLabels && (
+                  <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-rose-300">
+                    Top Safe Margin
+                  </span>
+                )}
+              </div>
+
+              {/* Right Action Rail Margin */}
+              <div className="absolute bottom-[16.5%] right-0 top-[35%] flex w-[13%] items-center justify-center border-l border-dashed border-amber-400/70 bg-amber-500/15">
+                {safeZoneLabels && (
+                  <span className="-rotate-90 whitespace-nowrap rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-amber-300">
+                    Action Rail
+                  </span>
+                )}
+              </div>
+
+              {/* Bottom Caption & Controls Safe Margin */}
+              <div className="absolute inset-x-0 bottom-0 flex h-[16.5%] items-end justify-between border-t border-dashed border-rose-400/70 bg-rose-500/15 p-2">
+                {safeZoneLabels && (
+                  <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-rose-300">
+                    Bottom Safe Margin
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="absolute inset-[7%] rounded-lg border border-dashed border-emerald-400/70 bg-emerald-500/5">
+              {safeZoneLabels && (
+                <span className="absolute left-2 top-2 rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-emerald-300">
+                  Title-Safe Area
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Optional Compact Overlay Toolbar */}
+      {toolbar && (
+        <div className="absolute right-2.5 top-2.5 z-30 flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 p-1 backdrop-blur-md">
+          <button
+            type="button"
+            onClick={toggleGrid}
+            aria-pressed={gridVisible}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/60",
+              gridVisible
+                ? "bg-primary text-white"
+                : "text-slate-300 hover:bg-white/10 hover:text-white",
+            )}
+          >
+            <svg className="h-3 w-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M4.25 1.5v9M7.75 1.5v9M1.5 4.25h9M1.5 7.75h9"
+                stroke="currentColor"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>Grid</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSafeZones}
+            aria-pressed={safeZonesVisible}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/60",
+              safeZonesVisible
+                ? "bg-primary text-white"
+                : "text-slate-300 hover:bg-white/10 hover:text-white",
+            )}
+          >
+            <svg className="h-3 w-3" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <rect
+                x="1.5"
+                y="1.5"
+                width="9"
+                height="9"
+                rx="1.5"
+                stroke="currentColor"
+                strokeWidth="1.25"
+                strokeDasharray="2 1.5"
+              />
+            </svg>
+            <span>Safe Zones</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}`,
   "storybook-utils": `import { useState, type PropsWithChildren, type ReactNode } from "react";
 
 type SampleOption = {
