@@ -82,7 +82,23 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-arm64-msvc@16.5.1'
   - '@next/swc-win32-x64-msvc@16.5.1'
 overrides:
-  '@vitest/mocker': ^4.1.11
+  '@hono/node-server': ~2.1.3
+  '@vitest/mocker': ~4.1.12
+  body-parser@^2.0.0: ~2.4.0
+  cross-spawn@^7.0.0: ~7.1.2
   esbuild@<=0.24.2: ^0.25.0
-  vite: ^6.4.3
-  vitest: ^4.1.11
+  fast-uri@^3.0.0: ~3.1.9
+  glob@^13.0.0: ~14.0.9
+  glob@^14.0.0: ~14.0.9
+  hono@^4.0.0: ~4.13.27
+  ip-address@^10.0.0: ~10.7.7
+  minimatch@^10.0.0: ~11.0.13
+  minimatch@^11.0.0: ~11.0.13
+  proxy-addr: ~2.0.8
+  qs@^6.0.0: ~6.16.1
+  semver@^6.0.0: ~6.3.2
+  semver@^7.0.0: ~7.8.6
+  source-map-js: ~1.2.2
+  vite: ~6.4.6
+  vitest: ~4.1.12
+  ws@^8.0.0: ~8.23.2
