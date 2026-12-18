@@ -7,7 +7,7 @@
  * absent (local dev / preview), so nothing needs mocking there.
  *
  * Callers should not block on this. In route handlers use `after(() =>
- * trackEvent(...))`; in middleware use `event.waitUntil(trackEvent(...))`.
+ * trackEvent(...))`; in proxy use `event.waitUntil(trackEvent(...))`.
  */
 
 const INGEST_URL =
