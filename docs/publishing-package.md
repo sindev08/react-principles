@@ -85,7 +85,7 @@ Use this when the squash flow has hidden the `feat(cli):` commits from release-p
 
 The CLI's installable components are generated from the site's UI source.
 
-1. Add the component source at `src/ui/ComponentName.tsx`.
+1. Add the component source at `src/ui/<ComponentName>.tsx`.
 2. Add its metadata entry to `src/lib/ui-registry.json` (name, dependencies, registry deps).
 3. Regenerate the CLI + site artifacts:
    ```bash
@@ -102,12 +102,13 @@ The CLI's installable components are generated from the site's UI source.
 
 ---
 
-## One-time Setup (GitHub Repository)
+## One-time Setup (GitHub Repository & npm)
 
-Publishing needs two secrets configured in **Settings → Secrets and variables → Actions**:
-
-- `NPM_TOKEN` — an npm **Automation** token (bypasses 2FA), used by `publish.yml`.
-- `RELEASE_TOKEN` — a token for `release-please-action` to open release PRs and create releases.
+1. **GitHub Actions Secret** (**Settings → Secrets and variables → Actions**):
+   - `RELEASE_TOKEN` — Classic PAT (`repo`, `workflow` scopes) used by `googleapis/release-please-action` to open release PRs and create releases.
+2. **npm Trusted Publisher (OIDC)** (**npmjs.com → `react-principles` → Settings → Trusted Publisher**):
+   - Provider: **GitHub Actions** (`sindev08` / `react-principles` / `publish.yml`) with **Allow npm publish** enabled.
+   - `publish.yml` uses `id-token: write` and `--provenance` — no long-lived `NPM_TOKEN` secret is required.
 
 ---
 
@@ -128,7 +129,7 @@ Confirm `dist/` contains the built CLI (`*.js`, `*.d.ts`) and the `files` field 
 The merged commits are `release:`-titled (or otherwise non-conventional), so release-please found nothing to release. Land a `feat(cli):` / `fix(cli):` commit or use a `Release-As:` footer — see the Gotcha above.
 
 ### npm publish fails in CI
-Verify `NPM_TOKEN` is set with **Automation** scope. `publish.yml` runs `pnpm --filter ./packages/cli publish` with `NODE_AUTH_TOKEN`.
+Verify **Trusted Publisher** on `npmjs.com/package/react-principles/settings` matches `sindev08` / `react-principles` / `publish.yml`, and ensure `.github/workflows/publish.yml` keeps `id-token: write` without injecting static `_authToken` config via `setup-node`'s `registry-url`.
 
 ### Registry out of sync after editing a component
 Re-run `node scripts/sync-registry.mjs` (or `pnpm build:cli`, which runs it via the `prebuild` hook). CI uses `--frozen-lockfile`, so keep `pnpm-lock.yaml` in sync too.

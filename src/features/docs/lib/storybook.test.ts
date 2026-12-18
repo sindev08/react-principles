@@ -37,6 +37,9 @@ describe("getStorybookComponentUrl", () => {
     expect(getStorybookComponentUrl("radio-group")).toBe(
       `${STORYBOOK_BASE_URL}/?path=/story/ui-radiogroup--default`,
     );
+    expect(getStorybookComponentUrl("search-dialog")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-searchdialog--default`,
+    );
     expect(getStorybookComponentUrl("time-picker")).toBe(
       `${STORYBOOK_BASE_URL}/?path=/story/ui-timepicker--default`,
     );

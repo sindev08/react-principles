@@ -10,7 +10,7 @@
 [![npm](https://img.shields.io/npm/v/react-principles?style=flat-square&color=4628F1)](https://www.npmjs.com/package/react-principles)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4628F1?style=flat-square)](./LICENSE)
 
-[Cookbook](https://reactprinciples.dev/nextjs/cookbook) · [Docs](https://reactprinciples.dev/docs/introduction) · [Create](https://reactprinciples.dev/create)
+[Cookbook](https://reactprinciples.dev/nextjs/cookbook) · [Components](https://reactprinciples.dev/components/introduction) · [Create](https://reactprinciples.dev/create)
 
 </div>
 
@@ -92,17 +92,17 @@ React Principles covers what most UI libraries stop short of:
 | Styling | Tailwind CSS v4 |
 | Testing | Vitest + Testing Library |
 | Language | TypeScript (strict) |
+| Runtime | Node.js 26+ (`.nvmrc`) |
 
 ---
 
 ## Running Locally
 
 ```bash
+nvm use
 pnpm install
 pnpm dev        # http://localhost:3001
-pnpm test
-pnpm typecheck
-pnpm lint
+pnpm check      # lint + typecheck + test + check:docs
 ```
 
 ### Storybook
@@ -129,7 +129,7 @@ react-principles/
 │   ├── app/              # Next.js App Router routes
 │   ├── features/         # Feature modules (landing, docs, cookbook, configurator)
 │   ├── shared/           # Shared hooks, stores, types, utils
-│   ├── ui/               # 30+ UI component primitives
+│   ├── ui/               # 70+ UI component primitives
 │   └── lib/              # API client, query client, mock data
 └── scripts/              # Build helpers
 ```
@@ -144,7 +144,7 @@ react-principles/
 | `/create` | Project configurator |
 | `/nextjs/cookbook` | Cookbook (Next.js) |
 | `/vitejs/cookbook` | Cookbook (Vite) |
-| `/docs` | Component docs |
+| `/components` | Component docs |
 | `/llms.txt` | AI-readable compact cookbook (principles + rules) |
 | `/llms-full.txt` | AI-readable full cookbook (with code examples) |
 | `/ai` | AI integration hub — MCP setup, skills, llms.txt |

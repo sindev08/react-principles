@@ -39,7 +39,7 @@ Then create a commit following these rules:
 | `ui` | Changes in `src/ui/` |
 | `landing` | Changes in `src/features/landing/` |
 | `cookbook` | Changes in `src/features/cookbook/` |
-| `docs` | Changes in `src/app/docs/` or `src/features/docs/` |
+| `docs` | Changes in `src/app/components/` or `src/features/docs/` |
 | `configurator` | Changes in `src/features/configurator/` |
 | `shared` | Changes in `src/shared/` |
 | `ci` | Changes in `.github/workflows/` |
