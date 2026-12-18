@@ -65,7 +65,7 @@ The starter generator. Browser-based wizard that generates a customized React pr
 - **Data fetching:** TanStack Query ^5.59.0
 - **Forms:** React Hook Form ^7.53.0 + Zod ^4.3.6 (`@hookform/resolvers`)
 - **Tables:** TanStack Table ^8.20.0
-- **HTTP client:** Custom fetch-based `createApiClient` (src/lib/api-client.ts). Axios is listed but prefer the custom client.
+- **HTTP client:** Custom fetch-based `createApiClient` (src/lib/api-client.ts).
 - **Testing:** Vitest ^2.1.8 + Testing Library (jsdom)
 - **Linting:** ESLint 9 flat config (next/core-web-vitals + typescript)
 - **Build (CLI):** tsup ^8.5.1
@@ -140,7 +140,6 @@ packages/
 
 ## Known Tech Debt
 - No TODO/FIXME comments found in codebase.
-- Axios is listed as a dependency but the codebase uses a custom fetch-based client. [NAVIGATOR: clarify if axios should be removed]
 - All root dependencies are `devDependencies` including runtime ones (react, next, zustand, etc.). Works for deployment but may confuse contributors.
 
 ## Docs Page Standard
@@ -213,10 +212,7 @@ All commits must follow [Conventional Commits](https://www.conventionalcommits.o
 - Do not use `feat:` or `fix:` for UI-only changes (classnames, styling) — use `style:` or `chore:` to avoid unintended CLI version bumps
 
 ## Known Issues & Maintenance Notes
-- **`RELEASE_TOKEN` Expired (GitHub Actions `release.yml`)**:
-  - **Symptom:** Workflow `Release Please` fails on push to `main` with `Bad credentials - https://docs.github.com/rest`.
-  - **Cause:** Repository secret `RELEASE_TOKEN` (used by `googleapis/release-please-action@v4`) expired after September 2026.
-  - **Resolution when ready to publish to npm:**
-    1. Generate a new Personal Access Token (Classic) with scopes `repo` and `workflow` at `https://github.com/settings/tokens`.
-    2. Update secret `RELEASE_TOKEN` at `https://github.com/sindev08/react-principles/settings/secrets/actions`.
-    3. Re-run failed workflow or let the next release PR trigger it.
+- **`RELEASE_TOKEN` Rotation (GitHub Actions `release.yml`)**:
+  - `release-please` uses repository secret `RELEASE_TOKEN` (Classic PAT with `repo` and `workflow` scopes). If `release.yml` fails with `Bad credentials`, regenerate the token at `https://github.com/settings/tokens` and update `RELEASE_TOKEN` in repository secrets.
+- **npm Publishing (`publish.yml`)**:
+  - Configured with **OIDC Trusted Publishing + SLSA Provenance** (`id-token: write`, no `NPM_TOKEN` required). Keep the workflow filename `publish.yml` aligned with the Trusted Publisher settings on `npmjs.com/package/react-principles/settings`.
