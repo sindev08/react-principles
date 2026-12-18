@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  id-token: write
 
 jobs:
   publish:
@@ -21,13 +22,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-          registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Publish to npm
-        run: pnpm --filter ./packages/cli publish --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: pnpm --filter ./packages/cli publish --access public --provenance --no-git-checks
