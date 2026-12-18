@@ -19,14 +19,41 @@ describe("getStorybookComponentUrl", () => {
   });
 
   it("maps multi-word Storybook titles to their actual story ids", () => {
+    expect(getStorybookComponentUrl("adaptive-popover")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-adaptivepopover--default`,
+    );
+    expect(getStorybookComponentUrl("bottom-sheet")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-bottomsheet--default`,
+    );
     expect(getStorybookComponentUrl("date-picker")).toBe(
       `${STORYBOOK_BASE_URL}/?path=/story/ui-datepicker--default`,
     );
     expect(getStorybookComponentUrl("dropdown-menu")).toBe(
       `${STORYBOOK_BASE_URL}/?path=/story/ui-dropdownmenu--default`,
     );
+    expect(getStorybookComponentUrl("inline-edit")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-inlineedit--default`,
+    );
     expect(getStorybookComponentUrl("radio-group")).toBe(
       `${STORYBOOK_BASE_URL}/?path=/story/ui-radiogroup--default`,
+    );
+    expect(getStorybookComponentUrl("time-picker")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-timepicker--default`,
+    );
+    expect(getStorybookComponentUrl("code-block")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-codeblock--default`,
+    );
+    expect(getStorybookComponentUrl("event-calendar")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-eventcalendar--default`,
+    );
+    expect(getStorybookComponentUrl("kanban-board")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-kanbanboard--default`,
+    );
+    expect(getStorybookComponentUrl("video-player")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-videoplayer--default`,
+    );
+    expect(getStorybookComponentUrl("viewport-guide")).toBe(
+      `${STORYBOOK_BASE_URL}/?path=/story/ui-viewportguide--default`,
     );
   });
 

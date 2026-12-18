@@ -1,11 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {
+  forwardRef,
+  useId,
+  useMemo,
+  useState,
+  type ButtonHTMLAttributes,
+} from "react";
 import { cn } from "@/shared/utils/cn";
 
 export type SwitchSize = "sm" | "md" | "lg";
 
-export interface SwitchProps {
+export interface SwitchProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> {
   checked?: boolean;
   defaultChecked?: boolean;
   onChange?: (checked: boolean) => void;
@@ -28,66 +35,106 @@ const THUMB_SIZES: Record<SwitchSize, string> = {
   lg: "h-6 w-6 data-[checked=true]:translate-x-7",
 };
 
-export function Switch({
-  checked,
-  defaultChecked = false,
-  onChange,
-  disabled = false,
-  size = "md",
-  label,
-  description,
-  className,
-}: SwitchProps) {
-  const [internal, setInternal] = useState(defaultChecked);
-  const isControlled = checked !== undefined;
-  const isOn = isControlled ? checked : internal;
+export const Switch = forwardRef<HTMLButtonElement, SwitchProps>(
+  function SwitchRoot(
+    {
+      checked,
+      defaultChecked = false,
+      onChange,
+      disabled = false,
+      size = "md",
+      label,
+      description,
+      className,
+      id,
+      onClick,
+      "aria-label": ariaLabel,
+      ...props
+    },
+    ref,
+  ) {
+    const [internal, setInternal] = useState(defaultChecked);
+    const generatedId = useId();
+    const switchId = id ?? (label ? generatedId : undefined);
+    const descriptionId =
+      description && switchId ? `${switchId}-description` : undefined;
 
-  const stateLabel = useMemo(() => (isOn ? "enabled" : "disabled"), [isOn]);
+    const isControlled = checked !== undefined;
+    const isOn = isControlled ? checked : internal;
 
-  const toggle = () => {
-    if (disabled) return;
-    const next = !isOn;
-    if (!isControlled) setInternal(next);
-    onChange?.(next);
-  };
+    const stateLabel = useMemo(() => (isOn ? "enabled" : "disabled"), [isOn]);
 
-  return (
-    <div className={cn("inline-flex items-start gap-3", className)}>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={isOn}
-        aria-label={label ?? "Switch"}
-        aria-disabled={disabled}
-        data-state={isOn ? "checked" : "unchecked"}
-        onClick={toggle}
-        className={cn(
-          "relative shrink-0 rounded-full p-0.5 transition-all outline-hidden",
-          "focus-visible:ring-2 focus-visible:ring-primary/40",
-          TRACK_SIZES[size],
-          isOn ? "bg-primary" : "bg-slate-300 dark:bg-slate-700",
-          disabled && "cursor-not-allowed opacity-50"
-        )}
-      >
-        <span
-          data-checked={isOn}
+    const toggle = () => {
+      if (disabled) return;
+      const next = !isOn;
+      if (!isControlled) setInternal(next);
+      onChange?.(next);
+    };
+
+    return (
+      <div className={cn("inline-flex items-start gap-3", className)}>
+        <button
+          ref={ref}
+          id={switchId}
+          type="button"
+          role="switch"
+          disabled={disabled}
+          aria-checked={isOn}
+          aria-label={
+            ariaLabel ??
+            (!label && !id && !props["aria-labelledby"] ? "Switch" : undefined)
+          }
+          aria-describedby={props["aria-describedby"] ?? descriptionId}
+          aria-disabled={disabled}
+          data-state={isOn ? "checked" : "unchecked"}
+          onClick={(event) => {
+            onClick?.(event);
+            if (!event.defaultPrevented) {
+              toggle();
+            }
+          }}
           className={cn(
-            "block rounded-full bg-white shadow-sm transition-transform duration-200",
-            THUMB_SIZES[size]
+            "relative shrink-0 rounded-full p-0.5 transition-all outline-hidden",
+            "focus-visible:ring-2 focus-visible:ring-primary/40",
+            TRACK_SIZES[size],
+            isOn ? "bg-primary" : "bg-slate-300 dark:bg-slate-700",
+            disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
           )}
-        />
-      </button>
+          {...props}
+        >
+          <span
+            data-checked={isOn}
+            className={cn(
+              "block rounded-full bg-white shadow-sm transition-transform duration-200",
+              THUMB_SIZES[size],
+            )}
+          />
+        </button>
 
-      {(label ?? description) && (
-        <div className="min-w-0">
-          {label && <p className="text-sm font-medium text-slate-900 dark:text-white">{label}</p>}
-          {description && (
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {description} ({stateLabel})
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+        {(label ?? description) && (
+          <div className="min-w-0">
+            {label && (
+              <label
+                htmlFor={switchId}
+                className={cn(
+                  "block text-sm font-medium text-slate-900 dark:text-white",
+                  disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                )}
+              >
+                {label}
+              </label>
+            )}
+            {description && (
+              <p
+                id={descriptionId}
+                className="mt-0.5 text-xs text-slate-500 dark:text-slate-400"
+              >
+                {description} ({stateLabel})
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  },
+);

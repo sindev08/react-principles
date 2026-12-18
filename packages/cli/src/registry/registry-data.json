@@ -32,6 +32,19 @@
     "target": "components"
   },
   {
+    "name": "adaptive-popover",
+    "description": "Responsive overlay that renders a portaled auto-flipping popover on desktop and a BottomSheet on mobile",
+    "templateKey": "AdaptivePopover",
+    "outputFile": "AdaptivePopover.tsx",
+    "internalDeps": [
+      "utils",
+      "use-animated-mount",
+      "bottom-sheet"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "alert",
     "description": "Inline status messages",
     "templateKey": "Alert",
@@ -83,6 +96,18 @@
     "outputFile": "Badge.tsx",
     "internalDeps": [
       "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "bottom-sheet",
+    "description": "Mobile-first bottom sheet with drag handle, safe-area padding, focus trap, and optional centered desktop dialog mode",
+    "templateKey": "BottomSheet",
+    "outputFile": "BottomSheet.tsx",
+    "internalDeps": [
+      "utils",
+      "use-animated-mount"
     ],
     "npmDeps": [],
     "target": "components"
@@ -200,12 +225,24 @@
     "target": "components"
   },
   {
+    "name": "code-block",
+    "description": "Syntax-highlighted code block with line numbers, highlighted lines, collapsible lines, and clipboard copy",
+    "templateKey": "CodeBlock",
+    "outputFile": "CodeBlock.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "combobox",
-    "description": "Searchable dropdown select",
+    "description": "Searchable combobox with creatable options, inline clear, rich option metadata, and mobile bottom sheet",
     "templateKey": "Combobox",
     "outputFile": "Combobox.tsx",
     "internalDeps": [
-      "utils"
+      "utils",
+      "bottom-sheet"
     ],
     "npmDeps": [],
     "target": "components"
@@ -223,12 +260,13 @@
   },
   {
     "name": "date-picker",
-    "description": "Date input with calendar picker",
+    "description": "Date input with adaptive calendar popover and mobile bottom sheet",
     "templateKey": "DatePicker",
     "outputFile": "DatePicker.tsx",
     "internalDeps": [
       "utils",
-      "calendar"
+      "calendar",
+      "adaptive-popover"
     ],
     "npmDeps": [],
     "target": "components"
@@ -285,6 +323,28 @@
     "target": "components"
   },
   {
+    "name": "dropzone",
+    "description": "Drag-and-drop file and image uploader with local preview, validation, and progress overlay",
+    "templateKey": "Dropzone",
+    "outputFile": "Dropzone.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "event-calendar",
+    "description": "Monthly event and content calendar grid with color-coded event pills, overflow indicators, and day selection",
+    "templateKey": "EventCalendar",
+    "outputFile": "EventCalendar.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "field",
     "description": "Form field wrapper with label, helper text, and error message",
     "templateKey": "Field",
@@ -297,10 +357,32 @@
     "target": "components"
   },
   {
+    "name": "filmstrip",
+    "description": "Horizontal or vertical reorderable thumbnail strip with keyboard navigation and add/remove actions",
+    "templateKey": "Filmstrip",
+    "outputFile": "Filmstrip.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "hover-card",
     "description": "Hover-activated popover for previews",
     "templateKey": "HoverCard",
     "outputFile": "HoverCard.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "inline-edit",
+    "description": "Click-to-edit text or select cell for inline tables and headings",
+    "templateKey": "InlineEdit",
+    "outputFile": "InlineEdit.tsx",
     "internalDeps": [
       "utils"
     ],
@@ -363,12 +445,35 @@
     "target": "components"
   },
   {
+    "name": "kanban-board",
+    "description": "Multi-column Kanban board with HTML5 drag-and-drop, quick-move controls, priority badges, and custom item rendering",
+    "templateKey": "KanbanBoard",
+    "outputFile": "KanbanBoard.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "kbd",
     "description": "Keyboard shortcut and key combination display",
     "templateKey": "Kbd",
     "outputFile": "Kbd.tsx",
     "internalDeps": [
       "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "lightbox",
+    "description": "Fullscreen image viewer modal with zoom, 90-degree rotation, and multi-image gallery navigation",
+    "templateKey": "Lightbox",
+    "outputFile": "Lightbox.tsx",
+    "internalDeps": [
+      "utils",
+      "use-animated-mount"
     ],
     "npmDeps": [],
     "target": "components"
@@ -509,11 +614,12 @@
   },
   {
     "name": "select",
-    "description": "Native select with styling",
+    "description": "Accessible custom listbox select with rich options and adaptive mobile bottom sheet",
     "templateKey": "Select",
     "outputFile": "Select.tsx",
     "internalDeps": [
-      "utils"
+      "utils",
+      "adaptive-popover"
     ],
     "npmDeps": [],
     "target": "components"
@@ -556,6 +662,17 @@
     "description": "Animated circular loading indicator",
     "templateKey": "Spinner",
     "outputFile": "Spinner.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "stepper",
+    "description": "Vertical or horizontal multi-step wizard progress indicator",
+    "templateKey": "Stepper",
+    "outputFile": "Stepper.tsx",
     "internalDeps": [
       "utils"
     ],
@@ -630,6 +747,29 @@
     "target": "components"
   },
   {
+    "name": "time-picker",
+    "description": "Adaptive time input with typeable HH:mm formatting, quick presets, and hour/minute columns",
+    "templateKey": "TimePicker",
+    "outputFile": "TimePicker.tsx",
+    "internalDeps": [
+      "utils",
+      "adaptive-popover"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "timeline",
+    "description": "Interactive multi-track media timeline with ruler scrubbing, zoomable tracks, and selectable clips",
+    "templateKey": "Timeline",
+    "outputFile": "Timeline.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
     "name": "toast",
     "description": "Transient notification",
     "templateKey": "Toast",
@@ -657,6 +797,28 @@
     "description": "Semantic text elements with consistent styling",
     "templateKey": "Typography",
     "outputFile": "Typography.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "video-player",
+    "description": "Responsive HTML5 video player with custom control bar, scrubber, aspect-ratio presets, and fullscreen toggle",
+    "templateKey": "VideoPlayer",
+    "outputFile": "VideoPlayer.tsx",
+    "internalDeps": [
+      "utils"
+    ],
+    "npmDeps": [],
+    "target": "components"
+  },
+  {
+    "name": "viewport-guide",
+    "description": "Aspect-ratio preview frame with toggleable rule-of-thirds grid and social safe-zone overlays",
+    "templateKey": "ViewportGuide",
+    "outputFile": "ViewportGuide.tsx",
     "internalDeps": [
       "utils"
     ],

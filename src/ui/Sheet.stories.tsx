@@ -374,3 +374,43 @@ export const ComplexForm: Story = {
     );
   },
 };
+
+export const CloseDisabled: Story = {
+  render: () => {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const [open, setOpen] = useState(false);
+    return (
+      <StorySurface className="min-h-[400px]">
+        <div className="flex gap-4">
+          <Sheet open={open} onOpenChange={setOpen} side="right" closeDisabled>
+            <Sheet.Content>
+              <Sheet.Header>
+                <Sheet.Title>Uploading Artifacts...</Sheet.Title>
+                <Sheet.Description>
+                  Escape, backdrop click, and Sheet.Close are disabled while the upload is running.
+                </Sheet.Description>
+              </Sheet.Header>
+              <Sheet.Footer>
+                <Sheet.Close>Cancel</Sheet.Close>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center justify-center rounded-sm px-4 py-2 text-sm font-medium bg-primary text-white hover:bg-primary/90 transition-colors"
+                >
+                  Complete Upload
+                </button>
+              </Sheet.Footer>
+            </Sheet.Content>
+          </Sheet>
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="inline-flex items-center justify-center rounded-sm px-4 py-2 text-sm font-medium bg-primary text-white hover:bg-primary/90 transition-colors"
+          >
+            Open Locked Sheet
+          </button>
+        </div>
+      </StorySurface>
+    );
+  },
+};
