@@ -18,7 +18,7 @@ const STACK_DEPS: Record<string, PackageEntry[]> = {
   dataFetching:    [{ name: "@tanstack/react-query", version: "^5.59.0" }],
   forms:           [
     { name: "react-hook-form", version: "^7.53.0" },
-    { name: "zod", version: "^4.3.6" },
+    { name: "zod", version: "^4.6.7" },
     { name: "@hookform/resolvers", version: "^3.9.1" },
   ],
 };
