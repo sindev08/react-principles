@@ -6,13 +6,13 @@ Pattern and convention documentation used in this monorepo. Each doc explains **
 
 | Layer | Library | Version |
 |-------|---------|---------|
-| Monorepo | pnpm workspaces | - |
-| Apps | Next.js 15 (App Router), Vite (React 18) | - |
+| Monorepo | pnpm workspaces (`root` + `packages/cli`) | - |
+| Apps | Next.js (App Router), React | 16 / 19 |
 | Server State | TanStack Query | v5 |
 | Client State | Zustand | v5 |
 | Tables | TanStack Table | v8 |
-| Forms | React Hook Form + Zod | v7 + v3 |
-| Styling | Tailwind CSS + shadcn/ui | v3 |
+| Forms | React Hook Form + Zod | v7 + v4 |
+| Styling | Tailwind CSS (custom UI Kit in `src/ui`) | v4 |
 | TypeScript | strict + noUncheckedIndexedAccess | v5 |
 
 ## Pattern Docs
@@ -36,21 +36,14 @@ Pattern and convention documentation used in this monorepo. Each doc explains **
 react-principles/
   docs/                   # <-- you are here
   packages/
-    shared/src/
-      hooks/              # useDebounce, useLocalStorage, useMediaQuery
-      utils/              # cn, formatters, validators (Zod schemas)
-      types/              # api.ts, common.ts
-      services/           # api-client, endpoints
-  apps/
-    nextjs/               # Next.js 15 App Router implementation
-      hooks/queries/      # useUsers, useUser
-      hooks/mutations/    # useCreateUser, useUpdateUser
-      stores/             # useAppStore, useFilterStore
-      components/examples # UserList, UserTable, UserForm
-    vite/                 # Vite + React 18 implementation
-      src/hooks/          # Same hook structure
-      src/stores/         # Same store structure
-      src/components/     # Same component structure
+    cli/                  # npx react-principles CLI
+  src/
+    app/                  # Next.js App Router pages (cookbook, components, create, api/mcp)
+    features/             # Feature slices (cookbook, docs, examples, landing, configurator)
+    shared/               # Cross-feature hooks, stores, types, utils
+    ui/                   # Reusable copy-paste UI primitives
+    lib/                  # API client, query client, endpoints, ui-registry.json
+  scripts/                # Registry sync & doc drift checks
 ```
 
 ## How to Read These Docs

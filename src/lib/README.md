@@ -10,14 +10,16 @@ Configuration and initialization for external libraries used across the entire a
 
 | File | Purpose |
 |------|---------|
-| `api-client.ts` | Axios instance with auth token injection and error interceptors |
-| `query-client.ts` | TanStack Query global config (staleTime, gcTime, retry defaults) |
+| `api-client.ts` | Custom fetch-based `createApiClient` factory with typed request helpers and error handling |
+| `endpoints.ts` | Centralized API endpoint definitions |
+| `query-client.ts` | TanStack Query global config (`staleTime`, `gcTime`, retry defaults) |
 | `query-keys.ts` | Centralized query key factory for consistent cache management |
+| `ui-registry.json` | Canonical metadata registry for copy-paste UI Kit components and CLI dependencies |
 
 ## Rules
 
-- No business logic here — only configuration
-- `api-client.ts` is the **single** axios instance — never create a new one elsewhere
+- No business logic here — only configuration, shared factories, and registry metadata
+- Use `createApiClient` from `api-client.ts` rather than creating ad-hoc fetch wrappers or external HTTP clients
 - All query keys must go through the factory in `query-keys.ts` — no inline string keys
 
 ## query-keys.ts Pattern
