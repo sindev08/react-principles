@@ -5,7 +5,7 @@ export default defineConfig({
   format: ["cjs"],
   dts: true,
   clean: true,
-  target: "node18",
+  target: "node26",
   outDir: "dist",
   tsconfig: "tsconfig.json",
 });

@@ -56,7 +56,7 @@ The starter generator. Browser-based wizard that generates a customized React pr
 - All three live in the same monorepo but serve different audiences and have independent v1.0 milestones
 
 ## Stack
-- **Runtime:** Node.js >=18
+- **Runtime:** Node.js >=26 (`.nvmrc`: 26.14.0)
 - **Language:** TypeScript ^5.6.0
 - **Framework:** Next.js ^16.1.6 (App Router)
 - **Package manager:** pnpm (workspace — root + `packages/cli`)

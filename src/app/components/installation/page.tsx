@@ -28,7 +28,7 @@ npx react-principles@latest add button
 npx react-principles@latest add button badge card input dialog`;
 
 const REQUIREMENTS = [
-  `Node.js 18+`,
+  `Node.js 26+`,
   `React ${MAJOR_VERSIONS.react}+`,
   `react-dom ${MAJOR_VERSIONS.react}+`,
   `TypeScript ${MAJOR_VERSIONS.typescript}+ for the best typing experience`,
