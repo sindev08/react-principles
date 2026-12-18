@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { DocsPageLayout, CliInstallBlock } from "@/features/docs/components";
 import { CodeBlock } from "@/features/cookbook/components/CodeBlock";
+import { cn } from "@/shared/utils/cn";
 import { Badge } from "@/ui/Badge";
 import type { BadgeVariant, BadgeSize } from "@/ui/Badge";
 
@@ -57,20 +58,26 @@ const CODE_SNIPPET = `import { Badge } from "@/ui/Badge";
 <Badge variant="info">Review</Badge>
 <Badge variant="outline">Draft</Badge>
 
+// Status dot & inline icon
+<Badge variant="success" dot>Live</Badge>
+<Badge variant="info" icon={<SparkIcon />}>AI Ready</Badge>
+
 // Sizes
 <Badge size="sm" variant="success">Small</Badge>
 <Badge size="md" variant="info">Medium</Badge>
 <Badge size="lg" variant="default">Large</Badge>`;
 
-const COPY_PASTE_SNIPPET = `import type { ReactNode } from "react";
+const COPY_PASTE_SNIPPET = `import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export type BadgeVariant = "default" | "success" | "warning" | "error" | "info" | "outline";
 export type BadgeSize = "sm" | "md" | "lg";
 
-export interface BadgeProps {
+export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
   size?: BadgeSize;
+  dot?: boolean;
+  icon?: ReactNode;
   children: ReactNode;
   className?: string;
 }
@@ -84,33 +91,73 @@ const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   outline: "border border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-400",
 };
 
-const SIZE_CLASSES: Record<BadgeSize, string> = {
-  sm: "text-[10px] px-2 py-0.5",
-  md: "text-xs px-2.5 py-0.5",
-  lg: "text-sm px-3 py-1",
+const DOT_CLASSES: Record<BadgeVariant, string> = {
+  default: "bg-slate-500 dark:bg-slate-400",
+  success: "bg-green-500 dark:bg-green-400",
+  warning: "bg-amber-500 dark:bg-amber-400",
+  error: "bg-red-500 dark:bg-red-400",
+  info: "bg-blue-500 dark:bg-blue-400",
+  outline: "bg-slate-500 dark:bg-slate-400",
 };
 
-export function Badge({ variant = "default", size = "md", children, className }: BadgeProps) {
+const SIZE_CLASSES: Record<BadgeSize, string> = {
+  sm: "text-[10px] px-2 py-0.5 gap-1 [&_svg]:size-2.5",
+  md: "text-xs px-2.5 py-0.5 gap-1.5 [&_svg]:size-3",
+  lg: "text-sm px-3 py-1 gap-1.5 [&_svg]:size-3.5",
+};
+
+export const Badge = forwardRef<HTMLSpanElement, BadgeProps>(function Badge(
+  { variant = "default", size = "md", dot = false, icon, children, className, ...props },
+  ref,
+) {
   return (
     <span
+      ref={ref}
       className={cn(
         "inline-flex items-center font-medium rounded-full",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className,
       )}
+      {...props}
     >
+      {dot && (
+        <span
+          aria-hidden="true"
+          className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT_CLASSES[variant])}
+        />
+      )}
+      {icon !== undefined && icon !== null && (
+        <span aria-hidden="true" className="inline-flex shrink-0 items-center justify-center">
+          {icon}
+        </span>
+      )}
       {children}
     </span>
   );
-}`;
+});`;
 
 const PROPS_ROWS = [
   { prop: "variant", type: '"default" | "success" | "warning" | "error" | "info" | "outline"', required: false, default: '"default"', description: "Controls the color scheme of the badge." },
-  { prop: "size", type: '"sm" | "md" | "lg"', required: false, default: '"md"', description: "Controls padding and font size." },
+  { prop: "size", type: '"sm" | "md" | "lg"', required: false, default: '"md"', description: "Controls padding, font size, and icon/dot spacing." },
+  { prop: "dot", type: "boolean", required: false, default: "false", description: "Renders a leading semantic status dot matching the active variant." },
+  { prop: "icon", type: "ReactNode", required: false, default: "—", description: "Optional leading icon rendered with consistent flex spacing." },
   { prop: "children", type: "ReactNode", required: true, default: "—", description: "The label content displayed inside the badge." },
   { prop: "className", type: "string", required: false, default: "—", description: "Additional CSS classes merged via cn()." },
 ];
+
+function DemoBadgeIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.75L9.5 6.5L14.25 8L9.5 9.5L8 14.25L6.5 9.5L1.75 8L6.5 6.5L8 1.75Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 // ─── Forced-theme preview ─────────────────────────────────────────────────────
 
@@ -122,21 +169,48 @@ function ThemedBadgeGrid({ theme }: { theme: "light" | "dark" }) {
   const label = d ? "text-slate-400" : "text-slate-500";
 
   return (
-    <div className={`rounded-xl border ${border} ${bg} p-6 space-y-5`}>
+    <div className={cn("space-y-5 rounded-xl border p-6", border, bg)}>
       <div className="flex flex-wrap gap-2">
         {VARIANTS.map(({ variant, label: text }) => (
-          <span key={variant} className={`inline-flex items-center font-medium rounded-full text-xs px-2.5 py-0.5 ${forced[variant]}`}>
+          <span
+            key={variant}
+            className={cn(
+              "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+              forced[variant],
+            )}
+          >
             {text}
           </span>
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`text-[10px] ${label}`}>sm →</span>
-        <span className={`inline-flex items-center font-medium rounded-full text-[10px] px-2 py-0.5 ${forced.success}`}>Active</span>
-        <span className={`text-[10px] ${label} ml-2`}>md →</span>
-        <span className={`inline-flex items-center font-medium rounded-full text-xs px-2.5 py-0.5 ${forced.info}`}>Review</span>
-        <span className={`text-[10px] ${label} ml-2`}>lg →</span>
-        <span className={`inline-flex items-center font-medium rounded-full text-sm px-3 py-1 ${forced.warning}`}>Pending</span>
+        <span className={cn("text-[10px]", label)}>sm →</span>
+        <span
+          className={cn(
+            "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium",
+            forced.success,
+          )}
+        >
+          Active
+        </span>
+        <span className={cn("ml-2 text-[10px]", label)}>md →</span>
+        <span
+          className={cn(
+            "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+            forced.info,
+          )}
+        >
+          Review
+        </span>
+        <span className={cn("ml-2 text-[10px]", label)}>lg →</span>
+        <span
+          className={cn(
+            "inline-flex items-center rounded-full px-3 py-1 text-sm font-medium",
+            forced.warning,
+          )}
+        >
+          Pending
+        </span>
       </div>
     </div>
   );
@@ -146,15 +220,23 @@ function ThemedBadgeGrid({ theme }: { theme: "light" | "dark" }) {
 
 export default function BadgeDocPage() {
   const [activeSize, setActiveSize] = useState<BadgeSize>("md");
+  const [activeVariant, setActiveVariant] = useState<BadgeVariant | "all">("all");
+  const [showDot, setShowDot] = useState(false);
+  const [showIcon, setShowIcon] = useState(false);
+
+  const visibleVariants =
+    activeVariant === "all"
+      ? VARIANTS
+      : VARIANTS.filter((item) => item.variant === activeVariant);
 
   return (
     <DocsPageLayout tocItems={TOC_ITEMS}>
       <div className="max-w-4xl">
         {/* Breadcrumb */}
-        <nav className="flex items-center gap-2 mb-8 text-sm font-medium text-slate-500">
-          <span className="transition-colors cursor-pointer hover:text-primary">Components</span>
+        <nav className="mb-8 flex items-center gap-2 text-sm font-medium text-slate-500">
+          <span className="cursor-pointer transition-colors hover:text-primary">Components</span>
           <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-          <span className="transition-colors cursor-pointer hover:text-primary">General</span>
+          <span className="cursor-pointer transition-colors hover:text-primary">General</span>
           <span className="material-symbols-outlined text-[16px]">chevron_right</span>
           <span className="text-slate-900 dark:text-white">Badge</span>
         </nav>
@@ -166,11 +248,12 @@ export default function BadgeDocPage() {
           </h1>
           <p className="text-lg leading-relaxed text-slate-600 dark:text-slate-400">
             A small visual indicator used to highlight status, category, or count. Supports
-            multiple semantic variants and three sizes with automatic dark mode support.
+            multiple semantic variants, optional status dots, leading icons, and three sizes with
+            automatic dark mode support.
           </p>
-          <div className="flex flex-wrap gap-2 mt-6">
-            {["Accessible", "Dark Mode", "6 Variants", "3 Sizes"].map((tag) => (
-              <span key={tag} className="rounded-full border border-slate-200 dark:border-[#1f2937] bg-slate-50 dark:bg-[#161b22] px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+          <div className="mt-6 flex flex-wrap gap-2">
+            {["Accessible", "Dark Mode", "6 Variants", "3 Sizes", "Dot & Icon"].map((tag) => (
+              <span key={tag} className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-400">
                 {tag}
               </span>
             ))}
@@ -181,8 +264,8 @@ export default function BadgeDocPage() {
 
         {/* 01 Theme Preview */}
         <section id="comparison" className="mb-16">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex items-center justify-center w-8 h-8 rounded-sm bg-primary/10 text-primary">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">01</span>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Theme Preview</h2>
@@ -193,15 +276,15 @@ export default function BadgeDocPage() {
           </p>
           <div className="grid gap-6 lg:grid-cols-2">
             <div>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-3 h-3 rounded-full shadow-xs bg-amber-400 shadow-amber-300" />
+              <div className="mb-3 flex items-center gap-2">
+                <div className="h-3 w-3 rounded-full bg-amber-400 shadow-xs shadow-amber-300" />
                 <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Light</span>
               </div>
               <ThemedBadgeGrid theme="light" />
             </div>
             <div>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-3 h-3 bg-indigo-500 rounded-full shadow-xs shadow-indigo-400" />
+              <div className="mb-3 flex items-center gap-2">
+                <div className="h-3 w-3 rounded-full bg-indigo-500 shadow-xs shadow-indigo-400" />
                 <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Dark</span>
               </div>
               <ThemedBadgeGrid theme="dark" />
@@ -233,29 +316,91 @@ export default function BadgeDocPage() {
               <span className="material-symbols-outlined text-[13px]">open_in_new</span>
             </span>
           </a>
-          <div className="rounded-xl border border-slate-200 dark:border-[#1f2937] bg-white dark:bg-[#161b22] p-6 shadow-xs space-y-6">
-            {/* Size selector */}
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">Size</span>
-              <div className="flex gap-2">
-                {SIZES.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setActiveSize(s)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${activeSize === s
-                        ? "bg-primary text-white"
-                        : "bg-slate-100 dark:bg-[#1f2937] text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#2d3748]"
-                      }`}
-                  >
-                    {s}
-                  </button>
-                ))}
+          <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-[#1f2937] dark:bg-[#161b22]">
+            <div className="flex flex-wrap items-center gap-4">
+              {/* Size selector */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Size</span>
+                <div className="flex gap-1.5">
+                  {SIZES.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setActiveSize(s)}
+                      className={cn(
+                        "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                        activeSize === s
+                          ? "bg-primary text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#1f2937] dark:text-slate-400 dark:hover:bg-[#2d3748]",
+                      )}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Variant filter */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Variant</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(["all", ...VARIANTS.map((v) => v.variant)] as const).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setActiveVariant(v)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition-all",
+                        activeVariant === v
+                          ? "bg-primary text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#1f2937] dark:text-slate-400 dark:hover:bg-[#2d3748]",
+                      )}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Dot & Icon toggles */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDot((prev) => !prev)}
+                  className={cn(
+                    "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                    showDot
+                      ? "bg-primary text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#1f2937] dark:text-slate-400 dark:hover:bg-[#2d3748]",
+                  )}
+                >
+                  Dot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowIcon((prev) => !prev)}
+                  className={cn(
+                    "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                    showIcon
+                      ? "bg-primary text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-[#1f2937] dark:text-slate-400 dark:hover:bg-[#2d3748]",
+                  )}
+                >
+                  Icon
+                </button>
               </div>
             </div>
-            {/* All variants */}
+
+            {/* Rendered badges */}
             <div className="flex flex-wrap items-center gap-3">
-              {VARIANTS.map(({ variant, label }) => (
-                <Badge key={variant} variant={variant} size={activeSize}>
+              {visibleVariants.map(({ variant, label }) => (
+                <Badge
+                  key={variant}
+                  variant={variant}
+                  size={activeSize}
+                  dot={showDot}
+                  icon={showIcon ? <DemoBadgeIcon /> : undefined}
+                >
                   {label}
                 </Badge>
               ))}
@@ -265,8 +410,8 @@ export default function BadgeDocPage() {
 
         {/* 03 Code Snippet */}
         <section id="snippet" className="mb-16">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex items-center justify-center w-8 h-8 rounded-sm bg-primary/10 text-primary">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">03</span>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Code Snippet</h2>
@@ -282,8 +427,8 @@ export default function BadgeDocPage() {
 
         {/* 04 Copy-Paste */}
         <section id="copy-paste" className="mb-16">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex items-center justify-center w-8 h-8 rounded-sm bg-primary/10 text-primary">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">04</span>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Copy-Paste (Single File)</h2>
@@ -295,31 +440,31 @@ export default function BadgeDocPage() {
 
         {/* 05 Props */}
         <section id="props" className="mb-16">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="flex items-center justify-center w-8 h-8 rounded-sm bg-primary/10 text-primary">
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">05</span>
             </div>
             <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Props</h2>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1f2937]">
-            <table className="w-full text-sm text-left">
-              <thead className="border-b border-slate-200 dark:border-[#1f2937] bg-slate-50 dark:bg-[#161b22]">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 dark:border-[#1f2937] dark:bg-[#161b22]">
                 <tr>
                   {["Prop", "Type", "Default", "Description"].map((h) => (
-                    <th key={h} className="px-4 py-3 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
+                    <th key={h} className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       {h}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#1f2937] bg-white dark:bg-[#0d1117]">
+              <tbody className="divide-y divide-slate-100 bg-white dark:divide-[#1f2937] dark:bg-[#0d1117]">
                 {PROPS_ROWS.map((row) => (
                   <tr key={row.prop} className="transition-colors hover:bg-slate-50 dark:hover:bg-[#161b22]">
                     <td className="px-4 py-3">
                       <code className="font-mono text-xs font-semibold text-primary">{row.prop}</code>
                     </td>
-                    <td className="px-4 py-3 max-w-[200px]">
-                      <code className="font-mono text-xs text-slate-600 dark:text-slate-400 wrap-break-word">{row.type}</code>
+                    <td className="max-w-[200px] px-4 py-3">
+                      <code className="wrap-break-word font-mono text-xs text-slate-600 dark:text-slate-400">{row.type}</code>
                     </td>
                     <td className="px-4 py-3">
                       <code className="font-mono text-xs text-slate-500 dark:text-slate-400">{row.default}</code>

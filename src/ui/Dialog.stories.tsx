@@ -67,3 +67,26 @@ export const Large: Story = {
     </StatefulWrapper>
   ),
 };
+
+export const CloseDisabled: Story = {
+  render: () => (
+    <StatefulWrapper initial>
+      {(open, setOpen) => (
+        <StorySurface>
+          <Button onClick={() => setOpen(true)}>Open locked dialog</Button>
+          <Dialog open={open} onClose={() => setOpen(false)} closeDisabled>
+            <Dialog.Header>
+              <Dialog.Title>Deploying build...</Dialog.Title>
+              <Dialog.Description>
+                Dismissing via Escape, backdrop click, or the close button is disabled until finished.
+              </Dialog.Description>
+            </Dialog.Header>
+            <Dialog.Footer>
+              <Button onClick={() => setOpen(false)}>Force finish</Button>
+            </Dialog.Footer>
+          </Dialog>
+        </StorySurface>
+      )}
+    </StatefulWrapper>
+  ),
+};

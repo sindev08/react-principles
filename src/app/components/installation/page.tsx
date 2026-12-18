@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { DocsPageLayout } from "@/features/docs/components";
 import { CodeBlock } from "@/features/cookbook/components/CodeBlock";
-import { Alert } from "@/ui/Alert";
+import { Alert, AlertDescription } from "@/ui/Alert";
 import { Card } from "@/ui/Card";
 import { CLI_VERSION, MAJOR_VERSIONS } from "@/shared/constants/versions";
 
@@ -116,10 +116,10 @@ export default function InstallationPage() {
           </div>
 
           <Alert variant="warning" className="mt-6">
-            <Alert.Description>
+            <AlertDescription>
               UI components require Tailwind CSS v{MAJOR_VERSIONS.tailwindcss}. Make sure your project has Tailwind configured
               before running the CLI.
-            </Alert.Description>
+            </AlertDescription>
           </Alert>
         </section>
 

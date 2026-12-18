@@ -3,11 +3,12 @@ import { trackEvent } from "@/lib/analytics";
 
 /**
  * Counts fetches of the AI corpus endpoints. These routes are `force-static`
- * (served from the CDN, so their handlers never run per request), so the edge
- * middleware is the only place to observe the traffic without de-optimizing
- * them. Scoped tightly via `config.matcher` — it does not run on normal pages.
+ * (served from the CDN, so their handlers never run per request), so the
+ * proxy (Node.js runtime) is the only place to observe the traffic without
+ * de-optimizing them. Scoped tightly via `config.matcher` — it does not run
+ * on normal pages.
  */
-export function middleware(request: NextRequest, event: NextFetchEvent) {
+export function proxy(request: NextRequest, event: NextFetchEvent) {
   event.waitUntil(
     trackEvent("llms.fetch", { path: request.nextUrl.pathname }),
   );

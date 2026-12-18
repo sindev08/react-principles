@@ -44,6 +44,26 @@ export const Multiple: Story = {
   },
 };
 
+export const MondayFirst: Story = {
+  args: {
+    mode: "single",
+    weekStartsOn: 1,
+  },
+};
+
+export const StaticLabelCaption: Story = {
+  args: {
+    captionLayout: "label",
+  },
+};
+
+export const BirthdateYearRange: Story = {
+  args: {
+    fromYear: 1940,
+    toYear: today.getFullYear(),
+  },
+};
+
 export const DisabledWeekends: Story = {
   args: {
     mode: "single",

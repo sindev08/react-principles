@@ -4,6 +4,7 @@ const REPO_OWNER = "sindev08";
 const REPO_NAME = "react-principles-skills";
 const GITHUB_API_BASE = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}`;
 const REVALIDATE_SECONDS = 3600;
+let hasWarnedInvalidToken = false;
 
 export type SkillCategory = "umbrella" | "review" | "scaffolding" | "internal";
 
@@ -68,18 +69,34 @@ interface GitHubContentItem {
   type: "file" | "dir";
 }
 
-async function ghFetch<T>(path: string): Promise<T> {
+async function requestGitHub(path: string, useToken: boolean): Promise<Response> {
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
+    "User-Agent": "react-principles",
     "X-GitHub-Api-Version": "2022-11-28",
   };
-  if (process.env.GITHUB_TOKEN_RP) {
+  if (useToken && process.env.GITHUB_TOKEN_RP) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN_RP}`;
   }
-  const res = await fetch(`${GITHUB_API_BASE}${path}`, {
+  return fetch(`${GITHUB_API_BASE}${path}`, {
     headers,
     next: { revalidate: REVALIDATE_SECONDS },
   });
+}
+
+async function ghFetch<T>(path: string): Promise<T> {
+  const hasToken = Boolean(process.env.GITHUB_TOKEN_RP);
+  let res = await requestGitHub(path, hasToken);
+
+  // If a configured token is expired or revoked, retry public GitHub API unauthenticated.
+  if (res.status === 401 && hasToken) {
+    if (!hasWarnedInvalidToken) {
+      hasWarnedInvalidToken = true;
+      console.warn(`[skills] GITHUB_TOKEN_RP returned 401 on ${path}; retrying without token.`);
+    }
+    res = await requestGitHub(path, false);
+  }
+
   if (!res.ok) {
     throw new Error(`GitHub API ${path} failed: ${res.status} ${res.statusText}`);
   }
@@ -95,8 +112,13 @@ async function fetchRaw(url: string): Promise<string> {
 }
 
 async function fetchSkillFolders(): Promise<string[]> {
-  const items = await ghFetch<GitHubContentItem[]>("/contents/skills");
-  return items.filter((i) => i.type === "dir").map((i) => i.name);
+  try {
+    const items = await ghFetch<GitHubContentItem[]>("/contents/skills");
+    return items.filter((i) => i.type === "dir").map((i) => i.name);
+  } catch (error) {
+    console.warn("[skills] GitHub API listing failed; falling back to known skill list.", error);
+    return Object.keys(CATEGORY_MAP);
+  }
 }
 
 async function fetchLatestVersion(): Promise<string | null> {

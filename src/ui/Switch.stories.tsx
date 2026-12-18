@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import { Label } from "./Label";
 import { Switch } from "./Switch";
 import { StorySurface } from "./storybook-utils";
 
@@ -29,6 +30,15 @@ export const Sizes: Story = {
       <Switch size="sm" label="Small" defaultChecked />
       <Switch size="md" label="Medium" defaultChecked />
       <Switch size="lg" label="Large" defaultChecked />
+    </StorySurface>
+  ),
+};
+
+export const ExternalLabel: Story = {
+  render: () => (
+    <StorySurface className="flex items-center justify-between gap-4">
+      <Label htmlFor="edge-cache-switch">Edge caching</Label>
+      <Switch id="edge-cache-switch" defaultChecked />
     </StorySurface>
   ),
 };

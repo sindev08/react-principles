@@ -1,9 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { DocsPageLayout, CliInstallBlock } from "@/features/docs/components";
 import { CodeBlock } from "@/features/cookbook/components/CodeBlock";
+import { UI_TEMPLATES } from "@/lib/ui-templates.generated";
+import { cn } from "@/shared/utils/cn";
 import { Alert } from "@/ui/Alert";
-import type { AlertVariant } from "@/ui/Alert";
+import type { AlertSize, AlertVariant } from "@/ui/Alert";
+
+const SIZES: AlertSize[] = ["sm", "md", "lg"];
 
 const TOC_ITEMS = [
   { label: "Theme Preview", href: "#comparison" },
@@ -25,25 +30,31 @@ const VARIANTS: Array<{ variant: AlertVariant; title: string; description: strin
 
 const CODE_SNIPPET = `import { Alert } from "@/ui/Alert";
 
-<Alert variant="warning">
+// Default: inline 1-row + variant icon + dismissible
+<Alert variant="warning" onDismiss={() => setHidden(true)}>
   <Alert.Title>Unsaved changes</Alert.Title>
   <Alert.Description>You have pending edits that are not published yet.</Alert.Description>
   <Alert.Footer>
     <Alert.Action>Review changes</Alert.Action>
   </Alert.Footer>
+</Alert>
+
+// Stacked multi-line callout (opt out of inline/dismissible)
+<Alert variant="info" inline={false} dismissible={false}>
+  <Alert.Title>Scheduled maintenance</Alert.Title>
+  <Alert.Description>Systems will be offline from 02:00 to 02:30 UTC.</Alert.Description>
 </Alert>`;
 
-const COPY_PASTE_SNIPPET = `import type { ButtonHTMLAttributes, HTMLAttributes } from "react";
-import { cn } from "@/lib/utils";
-
-export type AlertVariant = "default" | "success" | "warning" | "error" | "info";
-
-export interface AlertProps extends HTMLAttributes<HTMLDivElement> {
-  variant?: AlertVariant;
-}`;
+const COPY_PASTE_SNIPPET = UI_TEMPLATES.Alert ?? "";
 
 const PROPS_ROWS = [
-  { prop: "variant", type: '"default" | "success" | "warning" | "error" | "info"', default: '"default"', description: "Changes the semantic styling for the alert surface." },
+  { prop: "variant", type: '"default" | "success" | "warning" | "error" | "info"', default: '"default"', description: "Changes semantic styling and automatic variant icon." },
+  { prop: "size", type: '"sm" | "md" | "lg"', default: '"md"', description: "Controls padding, icon size, and base typography scale." },
+  { prop: "showIcon", type: "boolean", default: "true", description: "Automatically renders a semantic icon matching the alert variant." },
+  { prop: "icon", type: "ReactNode", default: "—", description: "Custom icon element overriding the default variant icon." },
+  { prop: "dismissible", type: "boolean", default: "true", description: "Renders a close button in the top-right to dismiss the alert." },
+  { prop: "onDismiss", type: "() => void", default: "—", description: "Callback fired when the user clicks the dismiss button." },
+  { prop: "inline", type: "boolean", default: "true", description: "Aligns icon, message, and action horizontally on a compact single row." },
   { prop: "className", type: "string", default: "—", description: "Additional classes merged into the alert container." },
 ];
 
@@ -75,15 +86,31 @@ const FORCED_STYLES: Record<AlertVariant, Record<ForceTheme, { container: string
 function ThemedAlertPanel({ dark }: { dark: boolean }) {
   const theme: ForceTheme = dark ? "dark" : "light";
   const shell = dark ? "border-[#1f2937] bg-[#0d1117]" : "border-slate-200 bg-white";
+  const iconColors: Record<AlertVariant, string> = {
+    default: "text-slate-400",
+    success: dark ? "text-green-400" : "text-green-600",
+    warning: dark ? "text-amber-400" : "text-amber-600",
+    error: dark ? "text-red-400" : "text-red-600",
+    info: dark ? "text-blue-400" : "text-blue-600",
+  };
 
   return (
     <div className={`rounded-xl border p-6 space-y-3 ${shell}`}>
       {VARIANTS.map(({ variant, title, description }) => {
         const s = FORCED_STYLES[variant][theme];
         return (
-          <div key={variant} role="alert" className={`rounded-xl border p-4 ${s.container}`}>
-            <h4 className={`text-sm font-semibold ${s.title}`}>{title}</h4>
-            <p className={`mt-1 text-xs leading-relaxed ${s.desc}`}>{description}</p>
+          <div key={variant} role="alert" className={`flex items-center gap-3 rounded-xl border p-4 ${s.container}`}>
+            <svg className={`h-4.5 w-4.5 shrink-0 ${iconColors[variant]}`} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M10 9v4.5M10 6.5v.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+            </svg>
+            <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h4 className={`text-sm font-semibold ${s.title}`}>{title}</h4>
+              <p className={`text-xs leading-relaxed ${s.desc}`}>{description}</p>
+            </div>
+            <svg className="h-3.5 w-3.5 shrink-0 text-slate-400" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M12 4L4 12M4 4l8 8" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+            </svg>
           </div>
         );
       })}
@@ -92,6 +119,12 @@ function ThemedAlertPanel({ dark }: { dark: boolean }) {
 }
 
 export default function AlertDocPage() {
+  const [size, setSize] = useState<AlertSize>("md");
+  const [showIcon, setShowIcon] = useState(true);
+  const [dismissible, setDismissible] = useState(true);
+  const [inline, setInline] = useState(true);
+  const [resetKey, setResetKey] = useState(0);
+
   return (
     <DocsPageLayout tocItems={TOC_ITEMS}>
       <div className="max-w-4xl">
@@ -112,7 +145,7 @@ export default function AlertDocPage() {
             the page layout.
           </p>
           <div className="flex flex-wrap gap-2 mt-6">
-            {["Accessible", "Dark Mode", "5 Variants"].map((tag) => (
+            {["Inline Default", "Auto Icons", "Dismissible", "5 Variants", "3 Sizes", "Dark Mode"].map((tag) => (
               <span
                 key={tag}
                 className="rounded-full border border-slate-200 dark:border-[#1f2937] bg-slate-50 dark:bg-[#161b22] px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-400"
@@ -173,18 +206,114 @@ export default function AlertDocPage() {
               <span className="material-symbols-outlined text-[13px]">open_in_new</span>
             </span>
           </a>
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2937] dark:bg-[#161b22]">
-            {VARIANTS.map(({ variant, title, description }) => (
-              <Alert key={variant} variant={variant}>
-                <Alert.Title>{title}</Alert.Title>
-                <Alert.Description>{description}</Alert.Description>
-                {variant === "warning" ? (
-                  <Alert.Footer>
-                    <Alert.Action>Review changes</Alert.Action>
-                  </Alert.Footer>
-                ) : null}
-              </Alert>
-            ))}
+          <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2937] dark:bg-[#161b22]">
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Size
+                </span>
+                <div className="flex gap-1.5">
+                  {SIZES.map((entry) => (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => setSize(entry)}
+                      className={cn(
+                        "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                        size === entry
+                          ? "bg-primary text-white"
+                          : "bg-slate-100 text-slate-600 dark:bg-[#1f2937] dark:text-slate-400",
+                      )}
+                    >
+                      {entry}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowIcon((prev) => !prev)}
+                className={cn(
+                  "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                  showIcon
+                    ? "bg-primary text-white"
+                    : "bg-slate-100 text-slate-600 dark:bg-[#1f2937] dark:text-slate-400",
+                )}
+              >
+                Icon: {showIcon ? "On" : "Off"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDismissible((prev) => !prev)}
+                className={cn(
+                  "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                  dismissible
+                    ? "bg-primary text-white"
+                    : "bg-slate-100 text-slate-600 dark:bg-[#1f2937] dark:text-slate-400",
+                )}
+              >
+                Dismissible: {dismissible ? "On" : "Off"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInline((prev) => !prev)}
+                className={cn(
+                  "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                  inline
+                    ? "bg-primary text-white"
+                    : "bg-slate-100 text-slate-600 dark:bg-[#1f2937] dark:text-slate-400",
+                )}
+              >
+                Inline 1-Row: {inline ? "On" : "Off"}
+              </button>
+
+              {dismissible && (
+                <button
+                  type="button"
+                  onClick={() => setResetKey((k) => k + 1)}
+                  className="rounded-lg border border-slate-200 px-3 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 dark:border-[#1f2937] dark:text-slate-300 dark:hover:bg-[#1f2937]"
+                >
+                  Restore dismissed
+                </button>
+              )}
+            </div>
+
+            <div key={resetKey} className="space-y-3">
+              {VARIANTS.map(({ variant, title, description }) => (
+                <Alert
+                  key={variant}
+                  variant={variant}
+                  size={size}
+                  showIcon={showIcon}
+                  dismissible={dismissible}
+                  inline={inline}
+                >
+                  {inline ? (
+                    <>
+                      <span className="text-xs font-medium">
+                        <strong>{title}:</strong> {description}
+                      </span>
+                      {variant === "warning" && (
+                        <Alert.Action>Review changes</Alert.Action>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Alert.Title>{title}</Alert.Title>
+                      <Alert.Description>{description}</Alert.Description>
+                      {variant === "warning" ? (
+                        <Alert.Footer>
+                          <Alert.Action>Review changes</Alert.Action>
+                        </Alert.Footer>
+                      ) : null}
+                    </>
+                  )}
+                </Alert>
+              ))}
+            </div>
           </div>
         </section>
 

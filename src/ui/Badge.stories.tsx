@@ -2,6 +2,19 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { Badge } from "./Badge";
 import { StorySurface } from "./storybook-utils";
 
+function SparkIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.75L9.5 6.5L14.25 8L9.5 9.5L8 14.25L6.5 9.5L1.75 8L6.5 6.5L8 1.75Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 const meta = {
   title: "UI/Badge",
   component: Badge,
@@ -41,6 +54,28 @@ export const Sizes: Story = {
       <Badge size="sm">Small</Badge>
       <Badge size="md">Medium</Badge>
       <Badge size="lg">Large</Badge>
+    </StorySurface>
+  ),
+};
+
+export const WithDotAndIcon: Story = {
+  render: () => (
+    <StorySurface className="flex flex-wrap items-center gap-3">
+      <Badge variant="success" dot>
+        Live
+      </Badge>
+      <Badge variant="warning" dot>
+        Queued
+      </Badge>
+      <Badge variant="error" dot>
+        Degraded
+      </Badge>
+      <Badge variant="info" icon={<SparkIcon />}>
+        AI Enhanced
+      </Badge>
+      <Badge variant="outline" dot icon={<SparkIcon />}>
+        Pipeline Ready
+      </Badge>
     </StorySurface>
   ),
 };
