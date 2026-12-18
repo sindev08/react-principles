@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/sindev08/react-principles/compare/react-principles@v1.2.0...react-principles@v1.2.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **cli:** enable npm oidc publishing and bump scaffolded zod ([#268](https://github.com/sindev08/react-principles/issues/268)) ([060d0ed](https://github.com/sindev08/react-principles/commit/060d0ed7256a522ed5d22efd5f8be572b5417832))
+
 ## [1.2.0](https://github.com/sindev08/react-principles/compare/react-principles@v1.1.1...react-principles@v1.2.0) (2026-12-18)
 
 
