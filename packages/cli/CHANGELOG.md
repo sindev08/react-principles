@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/sindev08/react-principles/compare/react-principles@v1.1.1...react-principles@v1.2.0) (2026-12-18)
+
+
+### Features
+
+* **ui:** release 14 new UI components and primitive upgrades ([#261](https://github.com/sindev08/react-principles/issues/261)) ([edee53d](https://github.com/sindev08/react-principles/commit/edee53d0e340a633d2478f12638107795d1a75a0))
+
 ## [1.1.1](https://github.com/sindev08/react-principles/compare/react-principles@v1.1.0...react-principles@v1.1.1) (2026-09-23)
 
 
