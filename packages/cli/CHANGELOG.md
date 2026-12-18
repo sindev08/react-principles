@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/sindev08/react-principles/compare/react-principles@v1.2.1...react-principles@v1.2.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **cli:** sync component catalog in package readme ([#276](https://github.com/sindev08/react-principles/issues/276)) ([bc58770](https://github.com/sindev08/react-principles/commit/bc58770abb3fa4b631d24c8f94620204e12a29cb))
+
 ## [1.2.1](https://github.com/sindev08/react-principles/compare/react-principles@v1.2.0...react-principles@v1.2.1) (2026-12-18)
 
 
