@@ -13,6 +13,9 @@
   "bugs": {
     "url": "https://github.com/sindev08/react-principles/issues"
   },
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",
