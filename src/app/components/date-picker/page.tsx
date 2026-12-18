@@ -2,8 +2,11 @@
 
 import { useState } from "react";
 import { DocsPageLayout, CliInstallBlock } from "@/features/docs/components";
+import { getStorybookComponentUrl } from "@/features/docs/lib/storybook";
 import { CodeBlock } from "@/features/cookbook/components/CodeBlock";
-import { DatePicker } from "@/ui/DatePicker";
+import { UI_TEMPLATES } from "@/lib/ui-templates.generated";
+import { cn } from "@/shared/utils/cn";
+import { DatePicker, type DatePickerSize } from "@/ui/DatePicker";
 
 const TOC_ITEMS = [
   { label: "Live Demo", href: "#demo" },
@@ -12,247 +15,72 @@ const TOC_ITEMS = [
   { label: "Props", href: "#props" },
 ];
 
-const STORYBOOK_HREF =
-  "https://storybook.reactprinciples.dev/?path=/story/ui-date-picker--default";
+const STORYBOOK_HREF = getStorybookComponentUrl("date-picker");
+const SIZES: DatePickerSize[] = ["sm", "md", "lg"];
 
 const CODE_SNIPPET = `import { DatePicker } from "@/ui/DatePicker";
 
+// Single date with Today / Clear quick actions
 <DatePicker
   label="Launch date"
   description="Select the deployment day."
-  onChange={(value) => console.log(value)}
+  value={value}
+  onChange={setValue}
 />
 
-// Range mode
+// Birthdate with fast Year jump (1950..present)
 <DatePicker
-  label="Date range"
+  label="Date of birth"
+  fromYear={1950}
+  toYear={new Date().getFullYear()}
+  weekStartsOn={1}
+  value={birthDate}
+  onChange={setBirthDate}
+/>
+
+// Range mode with Done footer action
+<DatePicker
+  label="Sprint window"
   mode="range"
-  onChange={(value) => console.log(value)}
+  onChange={setRange}
 />`;
 
-const COPY_PASTE_SNIPPET = `"use client";
-
-import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type InputHTMLAttributes,
-} from "react";
-import { cn } from "@/lib/utils";
-import { Calendar } from "./Calendar";
-import type { CalendarMode, CalendarSelected } from "./Calendar";
-
-export interface DatePickerProps
-  extends Omit<
-    InputHTMLAttributes<HTMLInputElement>,
-    "type" | "value" | "onChange" | "defaultValue"
-  > {
-  label?: string;
-  description?: string;
-  error?: string;
-  value?: string;
-  defaultValue?: string;
-  onChange?: (value: string) => void;
-  mode?: CalendarMode;
-  placeholder?: string;
-}
-
-function formatDate(dateStr: string): string {
-  if (!dateStr) return "";
-  const parts = dateStr.split("-").map(Number);
-  const y = parts[0] ?? 0;
-  const m = parts[1] ?? 1;
-  const d = parts[2] ?? 1;
-  const date = new Date(y, m - 1, d);
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function toDate(dateStr: string): Date {
-  const parts = dateStr.split("-").map(Number);
-  const y = parts[0] ?? 0;
-  const m = parts[1] ?? 1;
-  const d = parts[2] ?? 1;
-  return new Date(y, m - 1, d);
-}
-
-function dateToString(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return \`\${y}-\${m}-\${d}\`;
-}
-
-export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(
-  function DatePickerRoot(
-    {
-      label,
-      description,
-      error,
-      value,
-      defaultValue,
-      onChange,
-      mode = "single",
-      placeholder = "Pick a date",
-      className,
-      id,
-      ...props
-    },
-    ref,
-  ) {
-    const [open, setOpen] = useState(false);
-    const [internalValue, setInternalValue] = useState(defaultValue ?? "");
-    const containerRef = useRef<HTMLDivElement>(null);
-
-    const isControlled = value !== undefined;
-    const currentValue = isControlled ? value : internalValue;
-
-    const calendarSelected: CalendarSelected | undefined = currentValue
-      ? toDate(currentValue)
-      : undefined;
-
-    const handleSelect = useCallback(
-      (selected: CalendarSelected) => {
-        let dateStr = "";
-
-        if (mode === "single" && selected instanceof Date) {
-          dateStr = dateToString(selected);
-        } else if (
-          mode === "range" &&
-          selected !== null &&
-          typeof selected === "object" &&
-          "from" in selected
-        ) {
-          const range = selected as { from: Date; to?: Date };
-          if (range.to) {
-            dateStr = \`\${dateToString(range.from)} → \${dateToString(range.to)}\`;
-          } else {
-            dateStr = dateToString(range.from);
-          }
-        } else if (mode === "multiple" && Array.isArray(selected)) {
-          dateStr = selected.map(dateToString).join(", ");
-        }
-
-        if (!isControlled) setInternalValue(dateStr);
-        onChange?.(dateStr);
-        if (mode === "single") setOpen(false);
-      },
-      [mode, isControlled, onChange],
-    );
-
-    useEffect(() => {
-      if (!open) return;
-      const onPointerDown = (event: MouseEvent) => {
-        if (!containerRef.current?.contains(event.target as Node)) {
-          setOpen(false);
-        }
-      };
-      window.addEventListener("mousedown", onPointerDown);
-      return () => window.removeEventListener("mousedown", onPointerDown);
-    }, [open]);
-
-    const inputId =
-      id ?? (label ? label.toLowerCase().replace(/\\s+/g, "-") : undefined);
-
-    return (
-      <div className={cn("flex flex-col gap-1.5", className)}>
-        {label && (
-          <label
-            htmlFor={inputId}
-            className="text-sm font-medium text-slate-700 dark:text-slate-300"
-          >
-            {label}
-          </label>
-        )}
-        <div ref={containerRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setOpen(!open)}
-            className={cn(
-              "h-10 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-left text-sm text-slate-900 outline-hidden transition-all",
-              "hover:border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20",
-              "dark:border-[#1f2937] dark:bg-[#0d1117] dark:text-white dark:hover:border-slate-600",
-              error &&
-                "border-red-400 focus:border-red-400 focus:ring-red-400/20 dark:border-red-500",
-              !currentValue && "text-slate-400 dark:text-slate-500",
-            )}
-          >
-            <span className="flex items-center justify-between gap-2">
-              {currentValue ? formatDate(currentValue) : placeholder}
-              <span className="material-symbols-outlined text-[18px] text-slate-400">
-                calendar_month
-              </span>
-            </span>
-          </button>
-
-          <input
-            ref={ref}
-            id={inputId}
-            type="hidden"
-            value={currentValue}
-            name={props.name}
-          />
-
-          {open && (
-            <div className="absolute z-40 mt-2 left-0 w-full">
-              <Calendar
-                mode={mode}
-                selected={calendarSelected}
-                onSelect={handleSelect}
-                className="w-full"
-              />
-            </div>
-          )}
-        </div>
-        {description && !error && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {description}
-          </p>
-        )}
-        {error && (
-          <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
-        )}
-      </div>
-    );
-  },
-);`;
+const COPY_PASTE_SNIPPET = UI_TEMPLATES.DatePicker ?? "";
 
 const PROPS_ROWS = [
   { prop: "label", type: "string", default: "—", description: "Optional label displayed above the date picker." },
   { prop: "description", type: "string", default: "—", description: "Helper text shown below the field when there is no error." },
-  { prop: "error", type: "string", default: "—", description: "Error message that replaces the helper text and applies error styling." },
-  { prop: "value", type: "string", default: "—", description: "Controlled value as an ISO date string (YYYY-MM-DD)." },
+  { prop: "error", type: "string", default: "—", description: "Error message that replaces helper text and applies error styling." },
+  { prop: "value", type: "string", default: "—", description: "Controlled value as an ISO date string (YYYY-MM-DD, range, or comma-separated dates)." },
   { prop: "defaultValue", type: "string", default: "—", description: "Initial value for uncontrolled usage." },
-  { prop: "onChange", type: "(value: string) => void", default: "—", description: "Callback fired when a date is selected. Receives the formatted date string." },
+  { prop: "onChange", type: "(value: string) => void", default: "—", description: "Callback fired when a date is selected or cleared." },
   { prop: "mode", type: '"single" | "range" | "multiple"', default: '"single"', description: "Selection mode passed to the underlying Calendar." },
+  { prop: "size", type: '"sm" | "md" | "lg"', default: '"md"', description: "Controls trigger height, padding, icon size, and typography." },
+  { prop: "fromYear", type: "number", default: "currentYear - 100", description: "Earliest selectable year in the header year jump grid." },
+  { prop: "toYear", type: "number", default: "currentYear + 20", description: "Latest selectable year in the header year jump grid." },
+  { prop: "fromDate", type: "Date", default: "—", description: "Earliest selectable date bound." },
+  { prop: "toDate", type: "Date", default: "—", description: "Latest selectable date bound." },
+  { prop: "disabledDates", type: "DisabledDate | DisabledDate[]", default: "—", description: "Specific dates or predicate functions to disable." },
+  { prop: "weekStartsOn", type: "0 | 1", default: "0", description: "First day of week: 0 (Sunday) or 1 (Monday)." },
+  { prop: "clearable", type: "boolean", default: "true", description: "Shows inline clear button and footer Clear action when a value is present." },
+  { prop: "showFooterActions", type: "boolean", default: "true", description: "Renders the Today / Clear / Done quick action bar below the calendar." },
   { prop: "placeholder", type: "string", default: '"Pick a date"', description: "Placeholder text shown when no date is selected." },
   { prop: "className", type: "string", default: "—", description: "Additional classes merged into the root wrapper." },
 ];
 
 export default function DatePickerDocPage() {
   const [value, setValue] = useState("2026-04-10");
+  const [birthDate, setBirthDate] = useState("1996-08-17");
+  const [size, setSize] = useState<DatePickerSize>("md");
 
   return (
     <DocsPageLayout tocItems={TOC_ITEMS}>
       <div className="max-w-4xl">
         <nav className="mb-8 flex items-center gap-2 text-sm font-medium text-slate-500">
-          <span className="cursor-pointer transition-colors hover:text-primary">
-            Components
-          </span>
-          <span className="material-symbols-outlined text-[16px]">
-            chevron_right
-          </span>
-          <span className="cursor-pointer transition-colors hover:text-primary">
-            Form
-          </span>
-          <span className="material-symbols-outlined text-[16px]">
-            chevron_right
-          </span>
+          <span className="cursor-pointer transition-colors hover:text-primary">Components</span>
+          <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+          <span className="cursor-pointer transition-colors hover:text-primary">Form</span>
+          <span className="material-symbols-outlined text-[16px]">chevron_right</span>
           <span className="text-slate-900 dark:text-white">Date Picker</span>
         </nav>
 
@@ -261,12 +89,13 @@ export default function DatePickerDocPage() {
             Date Picker
           </h1>
           <p className="text-lg leading-relaxed text-slate-600 dark:text-slate-400">
-            A date input field that combines a text trigger with a Calendar popover
-            dropdown. Supports single, range, and multiple selection modes with
-            built-in label, helper text, and validation messaging.
+            An adaptive date input powered by <code>AdaptivePopover</code> and{" "}
+            <code>Calendar</code>. Renders an auto-flipping portaled popover on desktop and a
+            touch-friendly BottomSheet on mobile, complete with 1-click Month/Year jumping and
+            Today/Clear quick actions.
           </p>
           <div className="mt-6 flex flex-wrap gap-2">
-            {["Accessible", "Dark Mode", "Popover", "3 Modes"].map((tag) => (
+            {["Adaptive Overlay", "Month/Year Jump", "Quick Actions", "Dark Mode", "3 Modes"].map((tag) => (
               <span
                 key={tag}
                 className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 dark:border-[#1f2937] dark:bg-[#161b22] dark:text-slate-400"
@@ -284,10 +113,9 @@ export default function DatePickerDocPage() {
             <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">01</span>
             </div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-              Live Demo
-            </h2>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Live Demo</h2>
           </div>
+
           <a
             href={STORYBOOK_HREF}
             target="_blank"
@@ -303,57 +131,93 @@ export default function DatePickerDocPage() {
             </p>
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-[#FF4785]">
               Open Storybook
-              <span className="material-symbols-outlined text-[13px]">
-                open_in_new
-              </span>
+              <span className="material-symbols-outlined text-[13px]">open_in_new</span>
             </span>
           </a>
+
           <div className="space-y-6 rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-[#1f2937] dark:bg-[#161b22]">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Size
+              </span>
+              <div className="flex gap-1.5">
+                {SIZES.map((entry) => (
+                  <button
+                    key={entry}
+                    type="button"
+                    onClick={() => setSize(entry)}
+                    className={cn(
+                      "rounded-lg px-3 py-1 text-xs font-semibold transition-all",
+                      size === entry
+                        ? "bg-primary text-white"
+                        : "bg-slate-100 text-slate-600 dark:bg-[#1f2937] dark:text-slate-400",
+                    )}
+                  >
+                    {entry}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="grid gap-6 sm:grid-cols-2">
               <div>
-                <p className="mb-2 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
-                  Single mode
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Single mode + Quick Clear
                 </p>
                 <DatePicker
                   label="Launch date"
                   description="Select the deployment day."
+                  size={size}
                   value={value}
                   onChange={setValue}
                 />
               </div>
+
               <div>
-                <p className="mb-2 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
-                  Error state
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Birthdate (Year Jump 1950+)
                 </p>
                 <DatePicker
-                  label="Publish window"
-                  error="Please choose a valid date in the future."
+                  label="Date of birth"
+                  description="Click the year pill inside the calendar to jump."
+                  size={size}
+                  fromYear={1950}
+                  toYear={new Date().getFullYear()}
+                  weekStartsOn={1}
+                  value={birthDate}
+                  onChange={setBirthDate}
                 />
               </div>
             </div>
+
             <div className="grid gap-6 sm:grid-cols-2">
               <div>
-                <p className="mb-2 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Range mode
                 </p>
                 <DatePicker
                   label="Date range"
+                  size={size}
                   mode="range"
                   placeholder="Select a range"
                 />
               </div>
+
               <div>
-                <p className="mb-2 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
-                  Placeholder
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Error state
                 </p>
                 <DatePicker
-                  label="Due date"
-                  placeholder="Choose a due date"
+                  label="Publish window"
+                  size={size}
+                  error="Please choose a valid date in the future."
                 />
               </div>
             </div>
+
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Selected value: {value}
+              Launch date: <code className="font-mono text-primary">{value || "(cleared)"}</code> ·
+              Birthdate: <code className="font-mono text-primary">{birthDate || "(cleared)"}</code>
             </p>
           </div>
         </section>
@@ -363,14 +227,9 @@ export default function DatePickerDocPage() {
             <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">02</span>
             </div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-              Code Snippet
-            </h2>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Code Snippet</h2>
           </div>
-          <CodeBlock
-            filename="src/ui/DatePicker.tsx"
-            copyText={CODE_SNIPPET}
-          >
+          <CodeBlock filename="src/ui/DatePicker.tsx" copyText={CODE_SNIPPET}>
             {CODE_SNIPPET}
           </CodeBlock>
         </section>
@@ -384,10 +243,7 @@ export default function DatePickerDocPage() {
               Copy-Paste (Single File)
             </h2>
           </div>
-          <CodeBlock
-            filename="DatePicker.tsx"
-            copyText={COPY_PASTE_SNIPPET}
-          >
+          <CodeBlock filename="DatePicker.tsx" copyText={COPY_PASTE_SNIPPET}>
             {COPY_PASTE_SNIPPET}
           </CodeBlock>
         </section>
@@ -397,9 +253,7 @@ export default function DatePickerDocPage() {
             <div className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
               <span className="text-sm font-bold">04</span>
             </div>
-            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-              Props
-            </h2>
+            <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Props</h2>
           </div>
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1f2937]">
             <table className="w-full text-left text-sm">
@@ -408,7 +262,7 @@ export default function DatePickerDocPage() {
                   {["Prop", "Type", "Default", "Description"].map((h) => (
                     <th
                       key={h}
-                      className="px-4 py-3 text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400"
+                      className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
                     >
                       {h}
                     </th>
@@ -422,9 +276,7 @@ export default function DatePickerDocPage() {
                     className="transition-colors hover:bg-slate-50 dark:hover:bg-[#161b22]"
                   >
                     <td className="px-4 py-3">
-                      <code className="font-mono text-xs font-semibold text-primary">
-                        {row.prop}
-                      </code>
+                      <code className="font-mono text-xs font-semibold text-primary">{row.prop}</code>
                     </td>
                     <td className="max-w-[240px] px-4 py-3">
                       <code className="wrap-break-word font-mono text-xs text-slate-600 dark:text-slate-400">

@@ -22,7 +22,6 @@ const ICON_EMOJI: Record<string, string> = {
   rocket: "🚀",
 };
 
-export const runtime = "edge";
 export const alt = "React Principles — Cookbook";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";

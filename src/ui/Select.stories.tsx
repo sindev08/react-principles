@@ -9,7 +9,11 @@ const meta = {
     label: "Section",
     description: "Pick a section to preview.",
     placeholder: "Choose a section",
-    options: SAMPLE_OPTIONS.map(({ label, value, disabled }) => ({ label, value, disabled })),
+    options: SAMPLE_OPTIONS.map(({ label, value, disabled }) => ({
+      label,
+      value,
+      disabled,
+    })),
     size: "md",
   },
   render: (args) => (
@@ -23,6 +27,64 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+
+export const RichOptions: Story = {
+  render: () => (
+    <StorySurface className="w-[380px]">
+      <Select
+        label="Deployment Tier"
+        description="Custom accessible listbox with descriptions and badges."
+        defaultValue="pro"
+        options={[
+          {
+            label: "Starter",
+            value: "starter",
+            description: "Hobby projects and personal previews",
+            badge: "Free",
+          },
+          {
+            label: "Pro",
+            value: "pro",
+            description: "Production apps with global edge caching",
+            badge: "Popular",
+          },
+          {
+            label: "Enterprise",
+            value: "enterprise",
+            description: "Dedicated clusters and SSO compliance",
+            disabled: true,
+            badge: "Contact",
+          },
+        ]}
+      />
+    </StorySurface>
+  ),
+};
+
+export const Variants: Story = {
+  render: () => (
+    <StorySurface className="grid w-[360px] gap-4">
+      <Select
+        variant="default"
+        label="Default"
+        options={SAMPLE_OPTIONS}
+        defaultValue="cookbook"
+      />
+      <Select
+        variant="pill"
+        label="Pill"
+        options={SAMPLE_OPTIONS}
+        defaultValue="cli"
+      />
+      <Select
+        variant="ghost"
+        label="Ghost"
+        options={SAMPLE_OPTIONS}
+        defaultValue="playground"
+      />
+    </StorySurface>
+  ),
+};
 
 export const Sizes: Story = {
   render: () => (

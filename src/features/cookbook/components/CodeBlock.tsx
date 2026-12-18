@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CopyButton } from "@/shared/components";
 import { cn } from "@/shared/utils/cn";
 
@@ -8,6 +8,8 @@ interface CodeBlockProps {
   filename?: string;
   copyText: string;
   children: ReactNode;
+  collapsible?: boolean;
+  collapsedLines?: number;
   className?: string;
 }
 
@@ -91,9 +93,14 @@ export function CodeBlock({
   filename,
   copyText,
   children,
+  collapsible = true,
+  collapsedLines = 22,
   className,
 }: CodeBlockProps) {
   const rawCode = typeof children === "string" ? children : copyText;
+  const lineCount = useMemo(() => rawCode.split("\n").length, [rawCode]);
+  const isCollapsible = collapsible && lineCount > collapsedLines;
+  const [expanded, setExpanded] = useState(false);
   const tokens = useMemo(() => tokenizeCode(rawCode), [rawCode]);
 
   return (
@@ -105,7 +112,14 @@ export function CodeBlock({
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
         {filename && (
-          <span className="text-xs font-medium text-slate-400">{filename}</span>
+          <span className="text-xs font-medium text-slate-400">
+            {filename}
+            {isCollapsible && (
+              <span className="ml-2 text-[11px] text-slate-500">
+                ({lineCount} lines)
+              </span>
+            )}
+          </span>
         )}
         <CopyButton
           text={copyText}
@@ -117,7 +131,12 @@ export function CodeBlock({
           copiedClassName="text-green-400"
         />
       </div>
-      <div className="p-6 overflow-x-auto">
+      <div
+        className={cn(
+          "relative p-6 overflow-x-auto",
+          isCollapsible && !expanded && "max-h-72 overflow-y-hidden",
+        )}
+      >
         <pre className="font-mono text-sm leading-relaxed">
           {tokens.map((token, index) => (
             <span key={`${token.kind}-${index}`} className={TOKEN_COLORS[token.kind]}>
@@ -125,7 +144,35 @@ export function CodeBlock({
             </span>
           ))}
         </pre>
+        {isCollapsible && !expanded && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0f172a] via-[#0f172a]/85 to-transparent" />
+        )}
       </div>
+      {isCollapsible && (
+        <div className="flex justify-center border-t border-white/10 bg-[#0f172a]/95 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-primary/50"
+          >
+            <span>{expanded ? "Show less" : `Show more (${lineCount} lines)`}</span>
+            <svg
+              className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")}
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M4 6l4 4 4-4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
