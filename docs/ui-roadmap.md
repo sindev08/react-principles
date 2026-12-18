@@ -6,7 +6,7 @@ Direction for evolving the UI Kit, grounded in what frontend developers need in 
 
 ## Where the kit stands
 
-The kit now ships **71 UI components** (75 registry entries including utilities) — full shadcn/ui primitive parity plus adaptive mobile overlays, studio media primitives (`video-player`, `filmstrip`, `timeline`, `viewport-guide`), and productivity blocks (`kanban-board`, `event-calendar`, `code-block`, `stepper`, `dropzone`, `inline-edit`, `lightbox`). **More low-level primitives are not the gap.**
+The kit now ships **71 UI components** (73 registry entries including utilities) — full shadcn/ui primitive parity plus adaptive mobile overlays, studio media primitives (`video-player`, `filmstrip`, `timeline`, `viewport-guide`), and productivity blocks (`kanban-board`, `event-calendar`, `code-block`, `stepper`, `dropzone`, `inline-edit`, `lightbox`). **More low-level primitives are not the gap.**
 
 What 2025/2026 demands is a **higher-order layer** the kit does not have yet:
 
